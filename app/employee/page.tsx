@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
-import { Wallet, Calendar, CheckCircle2, Clock, LogOut, Info, FileText, Timer, BookUser, Receipt } from 'lucide-react';
+import Link from 'next/link';
+import { Wallet, Calendar, CheckCircle2, Clock, LogOut, Info, FileText, Timer, BookUser, Receipt, Inbox, ChevronRight } from 'lucide-react';
 import { PAYMENT_METHODS } from '@/lib/payroll-constants';
 
 function methodLabel(value: string): string {
@@ -113,6 +114,15 @@ export default function EmployeePayrollPage() {
       </nav>
 
       <div className="px-4 py-5 max-w-lg mx-auto space-y-5">
+        {/* Every client's leads and where they are — read-only, see components/leadTracker */}
+        <Link href="/employee/lead-tracker" className="card p-4 flex items-center justify-between gap-3 hover:border-[var(--accent)] transition-colors">
+          <span className="min-w-0">
+            <span className="font-semibold text-sm flex items-center gap-1.5"><Inbox size={14} style={{ color: 'var(--accent)' }} /> Lead Tracker</span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>See every lead across clients and where it is right now</span>
+          </span>
+          <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} />
+        </Link>
+
         {/* Responsibilities */}
         <div className="card p-5">
           <h2 className="font-semibold text-sm flex items-center gap-1.5 mb-2"><BookUser size={14} style={{ color: 'var(--accent)' }} /> Responsibilities</h2>

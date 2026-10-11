@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import bcrypt from 'bcryptjs';
+import { STAGE_KEYS } from './leadTracker/stages';
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'dashboard.db');
 
@@ -280,6 +281,130 @@ function initSchema(db: Database.Database) {
       payload TEXT NOT NULL,
       fetched_at INTEGER NOT NULL
     );
+  `);
+
+  // Lead Tracker — a read-only mirror of every client's GoHighLevel pipeline.
+  // Deliberately NOT columns on `clients`: that table is SELECT *-ed and returned
+  // whole by several routes (some of them to the client's own session), so
+  // anything tracker-related stored there could reach a client. Every query
+  // against these tables goes through lib/leadTracker/repo.ts, behind an
+  // actor-level access check (lib/leadTracker/store.ts). Timestamps here are
+  // normalised ISO-8601 UTC strings (…T…Z), never datetime('now'), so values
+  // from GHL and values the tracker generates compare correctly as text.
+  const stageList = STAGE_KEYS.map((k) => `'${k}'`).join(',');
+  db.exec(`
+    -- One row per client: sync bookkeeping. ghl_location_id / ghl_pipeline_id
+    -- record what the mirror was built FROM, so re-pointing a client at another
+    -- pipeline is detected and resets its mirror instead of mixing two.
+    CREATE TABLE IF NOT EXISTS tracker_client_state (
+      client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+      ghl_location_id TEXT,
+      ghl_pipeline_id TEXT,
+      scope_since TEXT,
+      first_sync_at TEXT,
+      last_attempt_at TEXT,
+      last_sync_at TEXT,
+      sync_status TEXT NOT NULL DEFAULT 'never' CHECK(sync_status IN ('never','running','ok','error')),
+      sync_error TEXT,
+      sync_warning TEXT,
+      stages_fetched_at TEXT
+    );
+
+    -- A client's GHL stages and what each one means in the tracker's 10-stage
+    -- vocabulary. canonical_stage NULL = unmapped; suggested_stage is only ever a
+    -- suggestion and is never applied until an admin confirms it.
+    CREATE TABLE IF NOT EXISTS tracker_stage_map (
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      ghl_stage_id TEXT NOT NULL,
+      ghl_stage_name TEXT NOT NULL,
+      position INTEGER,
+      canonical_stage TEXT CHECK(canonical_stage IS NULL OR canonical_stage IN (${stageList})),
+      suggested_stage TEXT CHECK(suggested_stage IS NULL OR suggested_stage IN (${stageList})),
+      confirmed_at TEXT,
+      confirmed_by TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (client_id, ghl_stage_id)
+    );
+
+    -- Contact NAME only — never a phone number or email address.
+    CREATE TABLE IF NOT EXISTS tracker_leads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      ghl_opportunity_id TEXT NOT NULL,
+      ghl_contact_id TEXT,
+      contact_name TEXT NOT NULL,
+      source TEXT,
+      ghl_stage_id TEXT,
+      ghl_stage_name TEXT,
+      ghl_status TEXT,
+      ghl_stage_changed_at TEXT,
+      current_stage TEXT CHECK(current_stage IS NULL OR current_stage IN (${stageList})),
+      created_at TEXT NOT NULL,
+      stage_changed_at TEXT NOT NULL,
+      appointment_at TEXT,
+      appointment_checked_at TEXT,
+      reached_order INTEGER NOT NULL DEFAULT 0,
+      callback_due_at TEXT,
+      first_seen_at TEXT NOT NULL,
+      missed_syncs INTEGER NOT NULL DEFAULT 0,
+      removed_at TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE (client_id, ghl_opportunity_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_tracker_leads_client_stage ON tracker_leads(client_id, current_stage);
+    CREATE INDEX IF NOT EXISTS idx_tracker_leads_client_created ON tracker_leads(client_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_tracker_leads_stage_changed ON tracker_leads(current_stage, stage_changed_at);
+
+    -- Append-only history: one row per canonical stage change. The raw GHL stage
+    -- ids are kept so the history can be re-read through a corrected mapping.
+    CREATE TABLE IF NOT EXISTS tracker_lead_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES tracker_leads(id) ON DELETE CASCADE,
+      from_stage TEXT CHECK(from_stage IS NULL OR from_stage IN (${stageList})),
+      to_stage TEXT NOT NULL CHECK(to_stage IN (${stageList})),
+      from_ghl_stage_id TEXT,
+      to_ghl_stage_id TEXT,
+      occurred_at TEXT NOT NULL,
+      detected_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_tracker_events_lead ON tracker_lead_events(lead_id, occurred_at);
+    CREATE TRIGGER IF NOT EXISTS tracker_lead_events_append_only
+      BEFORE UPDATE ON tracker_lead_events
+      BEGIN SELECT RAISE(ABORT, 'tracker_lead_events is append-only'); END;
+
+    -- Single row. Columns are NULL until an admin saves a value; NULL means "use
+    -- the default in lib/leadTracker/settings.ts", so the defaults live in one place.
+    CREATE TABLE IF NOT EXISTS tracker_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      no_recent_leads_days INTEGER,
+      leads_waiting_minutes INTEGER,
+      results_missing_days INTEGER,
+      target_contact_pct REAL,
+      target_booking_pct REAL,
+      target_show_pct REAL,
+      min_sample INTEGER,
+      standards_json TEXT,
+      timezone TEXT,
+      ghl_app_base_url TEXT,
+      updated_at TEXT,
+      updated_by TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS tracker_sync_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      trigger TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','ok','error')),
+      fetched INTEGER NOT NULL DEFAULT 0,
+      created INTEGER NOT NULL DEFAULT 0,
+      updated INTEGER NOT NULL DEFAULT 0,
+      stage_changes INTEGER NOT NULL DEFAULT 0,
+      warning TEXT,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_tracker_runs_client ON tracker_sync_runs(client_id, started_at);
   `);
 
   // Issues & Solutions table

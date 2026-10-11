@@ -1,10 +1,12 @@
 import { PipelineStats } from '@/types';
 
 // GHL v2 API (supports pit-... Private Integration Tokens)
-const GHL_V2 = 'https://services.leadconnectorhq.com';
-const GHL_VERSION = '2021-07-28';
+// Exported for the Lead Tracker's own (strict, retrying) fetcher in
+// lib/leadTracker/ghlSource.ts, so the base URL and Version live in one place.
+export const GHL_V2 = 'https://services.leadconnectorhq.com';
+export const GHL_VERSION = '2021-07-28';
 
-function v2Headers(apiKey: string) {
+export function v2Headers(apiKey: string) {
   return {
     Authorization: `Bearer ${apiKey}`,
     Version: GHL_VERSION,

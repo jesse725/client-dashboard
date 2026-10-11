@@ -8,10 +8,11 @@ import {
   DollarSign, TrendingUp, Users, Star, Phone, AlertTriangle, Target,
   CheckCircle, Clock, XCircle, ChevronRight, Plus, Minus,
   Home, BarChart2, Pause, PhoneCall, X, RefreshCw,
-  Smile, Meh, Frown, Table2, Kanban, Calendar, MapPin, Activity, ClipboardList,
+  Smile, Meh, Frown, Table2, Kanban, Calendar, MapPin, Activity, ClipboardList, Inbox,
 } from 'lucide-react';
 import CallNotesSection from '@/components/CallNotesSection';
 import MetaHealthView from '@/components/MetaHealthView';
+import LeadTrackerSection from '@/components/leadTracker/LeadTrackerSection';
 
 // Leaflet needs `window`, so the map is client-only — and only downloaded when
 // someone actually opens the Map tab.
@@ -887,7 +888,7 @@ export default function TrackerPage() {
   const [loading, setLoading] = useState(true);
   const [dragging, setDragging] = useState<number | null>(null);
   const [selectedClient, setSelectedClient] = useState<ClientRow | null>(null);
-  const [view, setView] = useState<'overview' | 'kanban' | 'map' | 'meta' | 'months' | 'internal' | 'activitylog'>('overview');
+  const [view, setView] = useState<'overview' | 'kanban' | 'map' | 'meta' | 'months' | 'internal' | 'activitylog' | 'leads'>('overview');
   const [ghlOpps, setGhlOpps] = useState<any[]>([]);
   const [syncing, setSyncing] = useState(false);
   // Why the page might be missing data — previously a failed load just rendered
@@ -978,7 +979,7 @@ export default function TrackerPage() {
   return (
     <div className="min-h-screen" style={{ background: 'var(--background)' }}>
       {/* Nav */}
-      <nav className="border-b px-6 py-4 flex items-center justify-between sticky top-0 z-10"
+      <nav className="border-b px-6 py-4 flex items-center justify-between flex-wrap gap-y-3 sticky top-0 z-10"
         style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
         <div className="flex items-center gap-4">
           <Link href="/admin/home" className="text-sm hover:opacity-70" style={{ color: 'var(--text-muted)' }}>Home</Link>
@@ -993,7 +994,7 @@ export default function TrackerPage() {
           )}
           <span className="text-sm font-semibold" style={{ color: 'var(--green)' }}>{sumRetainer(active)} MRR</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* View tabs */}
           <div className="flex rounded-lg p-0.5 gap-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
             {([
@@ -1004,6 +1005,7 @@ export default function TrackerPage() {
               { key: 'months',    label: 'Months',    icon: <Calendar size={13} /> },
               { key: 'internal',  label: 'Internal',  icon: <DollarSign size={13} /> },
               { key: 'activitylog', label: 'Media Buyer', icon: <ClipboardList size={13} /> },
+              { key: 'leads',     label: 'Lead Tracker', icon: <Inbox size={13} /> },
             ] as const).map(v => (
               <button key={v.key} onClick={() => setView(v.key)}
                 className="px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-all"
@@ -1021,7 +1023,7 @@ export default function TrackerPage() {
 
       <div className="px-6 py-6">
         {/* The sync banner is about Meta/GHL data — the map doesn't use it, and Meta Health goes deeper */}
-        {view !== 'map' && view !== 'meta' && <SyncIssuesBanner clients={clients} loadError={loadError} ghlError={ghlError} />}
+        {view !== 'map' && view !== 'meta' && view !== 'leads' && <SyncIssuesBanner clients={clients} loadError={loadError} ghlError={ghlError} />}
 
         {view === 'overview' && <OverviewTable clients={clients} onSelect={setSelectedClient} />}
 
@@ -1034,6 +1036,9 @@ export default function TrackerPage() {
         {view === 'internal' && <InternalView clients={clients} />}
 
         {view === 'activitylog' && <MediaBuyerSummary />}
+
+        {/* Read-only mirror of every client's GoHighLevel leads — see components/leadTracker */}
+        {view === 'leads' && <LeadTrackerSection />}
 
         {/* ── Journey / Kanban ─────────────────────────────────────── */}
         {view === 'kanban' && (
