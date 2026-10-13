@@ -16,7 +16,9 @@ export type FlagKey =
   | 'low_show_rate'
   | 'results_missing'
   | 'sync_error'
-  | 'needs_mapping';
+  | 'needs_mapping'
+  | 'meta_billing'
+  | 'meta_account';
 
 export interface Flag {
   key: FlagKey;
@@ -52,6 +54,8 @@ export interface FlagInput {
   unmappedStages: number;
   // Their names, in pipeline order (so the flag can say WHICH ones).
   unmappedStageNames: string[];
+  // The client's Meta ad account has a billing (or account) problem right now.
+  metaAlert: { kind: 'billing' | 'account'; severity: 'error' | 'warn'; headline: string; detail: string; since: string | null } | null;
   // clients.date_launched (YYYY-MM-DD), when set.
   dateLaunched: string | null;
   nowIso: string;
@@ -79,6 +83,18 @@ function rateFlag(
 export function evaluateFlags(input: FlagInput): Flag[] {
   const { settings, sync } = input;
   const flags: Flag[] = [];
+
+  // ── Meta billing: first, because while it is true the ads are (or are about
+  //    to be) off and no new leads are coming ──
+  if (input.metaAlert) {
+    const a = input.metaAlert;
+    const since = a.since ? ` Since ${a.since.slice(0, 10)}.` : '';
+    flags.push({
+      key: a.kind === 'billing' ? 'meta_billing' : 'meta_account',
+      label: a.kind === 'billing' ? 'Meta billing' : 'Meta account',
+      detail: `${a.headline}. ${a.detail}${since}`,
+    });
+  }
 
   // ── Sync health (most important: everything else is only as good as this) ──
   if (sync.status === 'error') {

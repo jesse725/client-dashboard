@@ -8,6 +8,8 @@ import {
   Trash2, AlertTriangle, CheckCircle2, Circle, SkipForward,
 } from 'lucide-react';
 import { ACTION_TYPES, CAMPAIGN_HEALTH_CONFIG, CampaignHealth } from '@/lib/activityLog';
+import BillingAlerts, { BillingBadge, useBillingAlertMap } from '@/components/leadTracker/BillingAlerts';
+import type { BillingAlertDto } from '@/lib/leadTracker/types';
 
 interface Snapshot {
   window_days: number; spend: number; leads: number; cpl: number | null;
@@ -76,6 +78,9 @@ export default function ActivityLogDetailPage() {
   const [eligibleClients, setEligibleClients] = useState<{ id: number; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  // Which clients have a Meta billing problem right now (a failed payment means
+  // the ads this review is about have stopped).
+  const billingAlerts = useBillingAlertMap();
   const [showPicker, setShowPicker] = useState(false);
   const [addingAll, setAddingAll] = useState(false);
   const [submitError, setSubmitError] = useState<string[] | null>(null);
@@ -203,6 +208,7 @@ export default function ActivityLogDetailPage() {
                     className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-medium hover:opacity-80"
                     style={{ background: done ? 'rgba(34,197,94,0.12)' : 'var(--surface-2)', color: done ? 'var(--green)' : 'var(--text-muted)', border: '1px solid var(--border)' }}>
                     {done ? <CheckCircle2 size={11} /> : <Circle size={11} />} {c.client_name}
+                    {c.client_id != null && billingAlerts.has(c.client_id) && <AlertTriangle size={11} style={{ color: 'var(--red)' }} aria-label="Meta billing problem" />}
                   </button>
                 );
               })}
@@ -222,10 +228,14 @@ export default function ActivityLogDetailPage() {
           </div>
         )}
 
+        {/* Clients whose Meta ad account has a payment problem — ads are off or about to be */}
+        <BillingAlerts variant="banner" />
+
         {/* Client cards */}
         <div className="space-y-3">
           {clients.map((c) => (
             <ClientCard key={c.id} review={c} expanded={expandedId === c.id} readOnly={readOnly} isAdmin={user?.role === 'admin'}
+              billingAlert={c.client_id != null ? billingAlerts.get(c.client_id) : undefined}
               onToggle={() => setExpandedId(expandedId === c.id ? null : c.id)}
               onChange={load} />
           ))}
@@ -286,8 +296,9 @@ function ClientPickerModal({ clients, onClose, onSelect }: { clients: { id: numb
 }
 
 // ── One client's review card ──────────────────────────────────────────────────
-function ClientCard({ review, expanded, readOnly, isAdmin, onToggle, onChange }: {
+function ClientCard({ review, expanded, readOnly, isAdmin, billingAlert, onToggle, onChange }: {
   review: ClientReview; expanded: boolean; readOnly: boolean; isAdmin: boolean;
+  billingAlert?: BillingAlertDto;
   onToggle: () => void; onChange: () => Promise<void>;
 }) {
   const [health, setHealth] = useState<CampaignHealth | null>(review.campaign_health);
@@ -347,6 +358,7 @@ function ClientCard({ review, expanded, readOnly, isAdmin, onToggle, onChange }:
       <button onClick={onToggle} className="w-full flex items-center justify-between p-4 hover:bg-[var(--surface-2)] transition-colors">
         <div className="flex items-center gap-3">
           <span className="font-semibold">{review.client_name}</span>
+          <BillingBadge alert={billingAlert} />
           {review.campaign_health && (
             <span className="text-sm">{CAMPAIGN_HEALTH_CONFIG[review.campaign_health].emoji} {CAMPAIGN_HEALTH_CONFIG[review.campaign_health].label}</span>
           )}

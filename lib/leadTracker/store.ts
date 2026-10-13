@@ -6,6 +6,10 @@
 // Nothing outside this file (and the system-level sync) should call repo.ts;
 // a static test enforces that.
 
+import {
+  BillingAlert, BillingDeps, billingAlertsByClient, billingMonitorSummary, billingRuntime, defaultBillingDeps,
+  listBillingAlerts, runBillingPass,
+} from '../metaBilling';
 import { TrackerActor, TrackerInputError, assertAdmin, assertView } from './access';
 import { toCsv } from './csv';
 import { Flag, evaluateFlags } from './flags';
@@ -23,9 +27,11 @@ import { startBackgroundCycle } from './scheduler';
 import { liveStageCounts, refreshClientStages, syncClient } from './sync';
 import { zonedWallToInstantMs } from './tz';
 import type {
-  LeadDetail, LeadDto, LeadHistoryItem, LeadsPage, MappingResponse, OverviewClient, OverviewResponse,
-  ReconcileResponse, StageCounts, SyncResultDto,
+  AlertsResponse, BillingAlertDto, LeadDetail, LeadDto, LeadHistoryItem, LeadsPage, MappingResponse, OverviewClient,
+  OverviewResponse, ReconcileResponse, SetupGroup, SetupPreview, SetupResult, StageCounts, SyncResultDto,
 } from './types';
+import type { GhlSourceDeps } from './ghlSource';
+import { mapLimit } from './pool';
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
@@ -65,6 +71,7 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
   const recent = repo.recentLeadCounts(recentStartIso);
   const action = group(repo.openLeadsInStages(['new', 'showed']));
   const mappingSummaries = repo.mappingSummaryByClient();
+  const billing = billingAlertsByClient();
 
   let newestSyncMs: number | null = null;
   const rows: OverviewClient[] = clients.map((c) => {
@@ -117,6 +124,10 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
       mappingComplete: sc.unmapped === 0,
       unmappedStages: sc.unmapped,
       unmappedStageNames: sc.unmappedNames,
+      metaAlert: (() => {
+        const a = billing.get(c.id);
+        return a ? { kind: a.kind, severity: a.severity, headline: a.headline, detail: a.detail, since: a.since } : null;
+      })(),
       dateLaunched: c.dateLaunched,
       nowIso,
       provisional,
@@ -581,4 +592,124 @@ export async function syncNow(actor: TrackerActor | null, clientId: number): Pro
 export function syncAllInBackground(actor: TrackerActor | null): { started: boolean } {
   assertView(actor);
   return { started: startBackgroundCycle('ui') };
+}
+
+// ── Meta billing alerts (admin + team) ───────────────────────────────────────
+const toAlertDto = (a: BillingAlert): BillingAlertDto => ({
+  clientId: a.clientId, clientName: a.clientName, kind: a.kind, severity: a.severity, headline: a.headline,
+  detail: a.detail, since: a.since, checkedAt: a.checkedAt, checkError: a.checkError,
+});
+
+export function getAlerts(actor: TrackerActor | null, nowMs: number = Date.now()): AlertsResponse {
+  assertView(actor);
+  const summary = billingMonitorSummary();
+  return {
+    viewer: { level: actor.level },
+    asOf: iso(nowMs),
+    alerts: listBillingAlerts().map(toAlertDto),
+    monitored: summary.monitored,
+    lastCheckedAt: summary.lastCheckedAt,
+  };
+}
+
+// "Re-check now" — after a client fixes their card, nobody should have to wait
+// for the next 30-minute pass to see the flag clear. At most one pass a minute.
+const RECHECK_COOLDOWN_MS = 60_000;
+
+export async function recheckAlerts(actor: TrackerActor | null, deps: BillingDeps = defaultBillingDeps): Promise<AlertsResponse> {
+  assertView(actor);
+  const rt = billingRuntime();
+  const recent = rt.lastPassAt !== null && deps.now() - rt.lastPassAt < RECHECK_COOLDOWN_MS;
+  if (!rt.running && !recent) await runBillingPass(deps);
+  return getAlerts(actor, deps.now());
+}
+
+// ── Set up every client in one go (admin) ───────────────────────────────────
+// The stage mapping is per client, but the clients share one pipeline template,
+// so "confirm the same ten stages seventeen times" is the wrong shape of work.
+// This applies each client's SUGGESTIONS (the stage ids it already confirmed at
+// onboarding, then the stage names) to whatever is still unmapped — and only
+// that: a stage an admin has already mapped is never touched, and a stage with
+// no suggestion is left for a person. previewSetup shows exactly what would
+// happen; nothing is applied until runSetup is called.
+
+function setupCandidates(): { id: number; name: string; stages: ReturnType<typeof repo.listStageMap> }[] {
+  const names = new Map(repo.listClientRefs().map((c) => [c.id, c.name]));
+  return repo.listSyncCohortIds().map((id) => ({
+    id,
+    name: names.get(id) ?? `Client #${id}`,
+    stages: repo.listStageMap(id).filter((st) => st.active),
+  }));
+}
+
+export function previewSetup(actor: TrackerActor | null): SetupPreview {
+  assertAdmin(actor);
+  const groups = new Map<string, SetupGroup>();
+  const noStagesYet: { id: number; name: string }[] = [];
+  let clientsToSetUp = 0, stagesToMap = 0, stagesNeedingChoice = 0;
+
+  for (const c of setupCandidates()) {
+    if (c.stages.length === 0) { noStagesYet.push({ id: c.id, name: c.name }); continue; }
+    const unmapped = c.stages.filter((st) => st.canonicalStage === null);
+    if (unmapped.length === 0) continue;
+
+    const willMap = unmapped.filter((st) => st.suggestedStage).map((st) => ({ stage: st.name, as: STAGE_LABELS[st.suggestedStage as StageKey] }));
+    const needsChoice = unmapped.filter((st) => !st.suggestedStage).map((st) => st.name);
+    clientsToSetUp++;
+    stagesToMap += willMap.length;
+    stagesNeedingChoice += needsChoice.length;
+
+    const key = JSON.stringify([willMap, needsChoice]);
+    const g = groups.get(key);
+    if (g) g.clients.push({ id: c.id, name: c.name });
+    else groups.set(key, { clients: [{ id: c.id, name: c.name }], willMap, needsChoice });
+  }
+
+  return {
+    groups: [...groups.values()].sort((a, b) => b.clients.length - a.clients.length),
+    clientsToSetUp, stagesToMap, stagesNeedingChoice, noStagesYet,
+  };
+}
+
+export async function runSetup(actor: TrackerActor | null, nowMs: number = Date.now(), deps?: GhlSourceDeps): Promise<SetupResult> {
+  assertAdmin(actor);
+  const nowIso = iso(nowMs);
+  const out: SetupResult = { mapped: [], needsChoice: [], errors: [], syncStarted: false };
+
+  // Clients with no stage list yet need it fetched first (a read from GHL).
+  const candidates = setupCandidates();
+  await mapLimit(candidates, 3, async (c) => {
+    if (c.stages.length > 0) return;
+    try {
+      await refreshClientStages(c.id, deps);
+    } catch (e) {
+      out.errors.push({ clientId: c.id, clientName: c.name, error: sanitizeError(e) });
+    }
+  });
+
+  for (const c of setupCandidates()) {
+    if (out.errors.some((e) => e.clientId === c.id)) continue;
+    const unmapped = c.stages.filter((st) => st.canonicalStage === null);
+    const assignments = unmapped
+      .filter((st) => st.suggestedStage)
+      .map((st) => ({ ghlStageId: st.ghlStageId, canonicalStage: st.suggestedStage as StageKey }));
+
+    try {
+      if (assignments.length > 0) {
+        repo.inTransaction(() => {
+          repo.setMapping(c.id, assignments, actor.email, nowIso);
+          rederiveClient(c.id, nowIso);
+        });
+        out.mapped.push({ clientId: c.id, clientName: c.name, stages: assignments.length });
+      }
+      const rest = unmapped.filter((st) => !st.suggestedStage).map((st) => st.name);
+      if (rest.length > 0) out.needsChoice.push({ clientId: c.id, clientName: c.name, stages: rest });
+    } catch (e) {
+      out.errors.push({ clientId: c.id, clientName: c.name, error: sanitizeError(e) });
+    }
+  }
+
+  // Now that the stages mean something, pull everyone's leads.
+  out.syncStarted = startBackgroundCycle('ui', deps);
+  return out;
 }

@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Wallet, Calendar, CheckCircle2, Clock, LogOut, Info, FileText, Timer, BookUser, Receipt, Inbox, ChevronRight } from 'lucide-react';
 import { PAYMENT_METHODS } from '@/lib/payroll-constants';
+import { isBillingAudience } from '@/lib/billingAudience';
+import BillingAlerts from '@/components/leadTracker/BillingAlerts';
 
 function methodLabel(value: string): string {
   return PAYMENT_METHODS.find(m => m.value === value)?.label ?? value;
@@ -114,6 +116,14 @@ export default function EmployeePayrollPage() {
       </nav>
 
       <div className="px-4 py-5 max-w-lg mx-auto space-y-5">
+        {/* Meta billing problems — shown to the media buyer and the CSM (the ads stop; the client has to fix the card) */}
+        {isBillingAudience(employee.role) && (
+          <BillingAlerts
+            variant="banner"
+            footer={<Link href="/employee/lead-tracker" className="text-xs underline" style={{ color: 'var(--accent)' }}>Open the Lead Tracker</Link>}
+          />
+        )}
+
         {/* Every client's leads and where they are — read-only, see components/leadTracker */}
         <Link href="/employee/lead-tracker" className="card p-4 flex items-center justify-between gap-3 hover:border-[var(--accent)] transition-colors">
           <span className="min-w-0">

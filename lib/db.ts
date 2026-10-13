@@ -282,6 +282,31 @@ function initSchema(db: Database.Database) {
     );
   `);
 
+  // Latest Meta ad-account BILLING state per client, written by the background
+  // monitor in lib/metaBilling.ts (and read by the Lead Tracker flags, the team
+  // portal and Client Success). One row per client. kind/severity are NULL while
+  // the account is healthy. issue_since keeps the first time the SAME problem was
+  // seen, so "since Tuesday" survives re-checks; when Meta can't be asked (a
+  // dead token, say) the previous finding is kept and check_error says why.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS meta_account_state (
+      client_id INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+      checked_at TEXT NOT NULL,
+      reachable INTEGER NOT NULL DEFAULT 1,
+      account_status INTEGER,
+      disable_reason INTEGER,
+      currency TEXT,
+      kind TEXT,
+      severity TEXT,
+      code TEXT,
+      headline TEXT,
+      detail TEXT,
+      issue_since TEXT,
+      last_ok_at TEXT,
+      check_error TEXT
+    );
+  `);
+
   // Lead Tracker — a read-only mirror of every client's GoHighLevel pipeline.
   // Deliberately NOT columns on `clients`: that table is SELECT *-ed and returned
   // whole by several routes (some of them to the client's own session), so

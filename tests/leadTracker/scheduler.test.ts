@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db';
 import { runCycle, startBackgroundCycle, startScheduler, stopScheduler } from '@/lib/leadTracker/scheduler';
 import * as repo from '@/lib/leadTracker/repo';
 import { resetRuntimeForTests, runtime } from '@/lib/leadTracker/state';
+import { billingRuntime, stopBillingMonitor } from '@/lib/metaBilling';
 import { FakeGhl, STAGES, T0, addClient, isoAt, resetTrackerData } from './harness';
 
 let g: FakeGhl;
@@ -27,6 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopScheduler();
+  stopBillingMonitor();
   resetRuntimeForTests();
   vi.unstubAllEnvs();
 });
@@ -149,8 +151,34 @@ describe('instrumentation register()', () => {
 
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     vi.stubEnv('LEAD_TRACKER_SYNC', 'off');
+    vi.stubEnv('META_BILLING_MONITOR', 'off');
     await register();
     expect(runtime().started).toBe(false);
+    expect(billingRuntime().started).toBe(false);
+  });
+
+  it('the two background jobs have separate off switches', async () => {
+    const { register } = await import('@/instrumentation');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NEXT_PHASE', '');
+
+    // Lead sync off, billing monitor on…
+    vi.stubEnv('LEAD_TRACKER_SYNC', 'off');
+    vi.stubEnv('META_BILLING_MONITOR', '');
+    await register();
+    expect(runtime().started).toBe(false);
+    expect(billingRuntime().started).toBe(true);
+    stopBillingMonitor();
+
+    // …and the other way round.
+    vi.stubEnv('LEAD_TRACKER_SYNC', '');
+    vi.stubEnv('META_BILLING_MONITOR', 'off');
+    await register();
+    expect(runtime().started).toBe(true);
+    expect(billingRuntime().started).toBe(false);
+    log.mockRestore();
   });
 
   it('starts the timer on a production Node server — without waiting for a sync', async () => {
@@ -160,10 +188,12 @@ describe('instrumentation register()', () => {
     vi.stubEnv('NEXT_RUNTIME', 'nodejs');
     vi.stubEnv('NEXT_PHASE', '');
     vi.stubEnv('LEAD_TRACKER_SYNC', '');
+    vi.stubEnv('META_BILLING_MONITOR', '');
     const t0 = Date.now();
     await register();
     expect(Date.now() - t0).toBeLessThan(1000); // returns immediately: no sync inside register()
     expect(runtime().started).toBe(true);
+    expect(billingRuntime().started).toBe(true);
     log.mockRestore();
   });
 });

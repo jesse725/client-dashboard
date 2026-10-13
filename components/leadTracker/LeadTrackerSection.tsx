@@ -10,12 +10,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { RefreshCw, Settings } from 'lucide-react';
+import { ListChecks, RefreshCw, Settings } from 'lucide-react';
 import type { OverviewResponse, SyncResultDto } from '@/lib/leadTracker/types';
+import BillingAlerts from './BillingAlerts';
 import ClientOverview from './ClientOverview';
 import LeadDrawer from './LeadDrawer';
 import LeadPool, { PoolFilters } from './LeadPool';
 import SettingsPanel from './SettingsPanel';
+import SetupAllPanel from './SetupAllPanel';
 import StageMappingPanel from './StageMappingPanel';
 import { ErrorNote, Spinner, api, fmtAgo } from './ui';
 
@@ -39,7 +41,10 @@ export default function LeadTrackerSection() {
   const [syncingId, setSyncingId] = useState<number | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showSetup, setShowSetup] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const caughtUp = useRef(false);
+  const overviewRef = useRef<OverviewResponse | null>(null);
 
   const isAdmin = overview?.viewer.level === 'admin';
 
@@ -56,6 +61,22 @@ export default function LeadTrackerSection() {
     return () => { cancelled = true; };
   }, [windowDays, role, reloadTick]);
 
+  useEffect(() => { overviewRef.current = overview; }, [overview]);
+
+  // While "Sync all" is running, look again every few seconds until the pass is
+  // over (or a couple of minutes have gone by).
+  useEffect(() => {
+    if (!syncingAll) return;
+    const startedAt = Date.now();
+    const t = setInterval(() => {
+      reload();
+      setRefreshKey((k) => k + 1);
+      const o = overviewRef.current;
+      if ((o && !o.syncRunning && Date.now() - startedAt > 6_000) || Date.now() - startedAt > 120_000) setSyncingAll(false);
+    }, 4_000);
+    return () => clearInterval(t);
+  }, [syncingAll, reload]);
+
   // Catch-up: the background timer should keep data fresh. If it evidently
   // hasn't (nothing synced recently), start one pass and reload shortly after.
   useEffect(() => {
@@ -69,6 +90,18 @@ export default function LeadTrackerSection() {
       })
       .catch(() => { /* the visible "Last sync" column already shows the staleness */ });
   }, [overview, reload]);
+
+  async function syncAll() {
+    setSyncNote(null);
+    try {
+      const r = await api<{ started: boolean }>('/api/tracker/sync', { method: 'POST', body: JSON.stringify({ all: true }) });
+      setSyncNote(r.started ? 'Syncing every client — this takes a minute or two.' : 'A sync is already running — it will finish shortly.');
+      setSyncingAll(true);
+      reload();
+    } catch (e) {
+      setSyncNote(e instanceof Error ? e.message : 'Could not start the sync.');
+    }
+  }
 
   async function syncOne(clientId: number) {
     setSyncingId(clientId);
@@ -92,6 +125,13 @@ export default function LeadTrackerSection() {
   if (role === 'client') return null;
 
   const asOfMs = overview ? Date.parse(overview.asOf) : 0;
+
+  // How is everything, in one line.
+  const live = overview?.clients.filter((c) => !c.churned) ?? [];
+  const healthy = live.filter((c) => c.syncStatus !== 'error' && c.minutesSinceSuccess !== null && c.minutesSinceSuccess <= 30).length;
+  const failing = live.filter((c) => c.syncStatus === 'error' || c.minutesSinceSuccess === null || c.minutesSinceSuccess > 30).length;
+  const unmapped = live.filter((c) => !c.mappingComplete).length;
+  const needsSetup = live.some((c) => !c.mappingComplete || c.totalStages === 0);
 
   return (
     <div className="space-y-5">
@@ -134,6 +174,16 @@ export default function LeadTrackerSection() {
                 : `Updated ${fmtAgo(new Date(asOfMs - overview.minutesSinceAnySync * 60_000).toISOString(), asOfMs)}`}
             </span>
           )}
+          <button className="btn-ghost text-sm flex items-center gap-1.5" onClick={syncAll} disabled={syncingAll}
+            title="Pull every client's leads from GoHighLevel now">
+            <RefreshCw size={13} className={syncingAll ? 'animate-spin' : ''} /> {syncingAll ? 'Syncing…' : 'Sync all'}
+          </button>
+          {isAdmin && needsSetup && (
+            <button className="btn-primary text-sm flex items-center gap-1.5" onClick={() => setShowSetup(true)}
+              title="Map every unmapped stage from the suggestions and sync everyone">
+              <ListChecks size={13} /> Set up all clients
+            </button>
+          )}
           {isAdmin && (
             <button className="btn-ghost text-sm flex items-center gap-1.5" onClick={() => setShowSettings(true)}>
               <Settings size={13} /> Settings
@@ -141,6 +191,17 @@ export default function LeadTrackerSection() {
           )}
         </div>
       </div>
+
+      {overview && live.length > 0 && (
+        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          {live.length} client{live.length === 1 ? '' : 's'} ·{' '}
+          <span style={{ color: healthy === live.length ? 'var(--green)' : 'var(--text)' }}>{healthy} syncing normally</span>
+          {failing > 0 && <> · <span style={{ color: 'var(--red)' }}>{failing} need{failing === 1 ? 's' : ''} attention (sync failing, stale or never run)</span></>}
+          {unmapped > 0 && <> · <span style={{ color: 'var(--yellow)' }}>{unmapped} with stages still to map</span></>}
+        </p>
+      )}
+
+      <BillingAlerts variant="panel" />
 
       {syncNote && (
         <p className="text-xs px-3 py-2 rounded-lg" style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>{syncNote}</p>
@@ -179,6 +240,12 @@ export default function LeadTrackerSection() {
           clientName={mapping.name}
           onClose={() => setMapping(null)}
           onChanged={() => { reload(); setRefreshKey((k) => k + 1); }}
+        />
+      )}
+      {isAdmin && showSetup && (
+        <SetupAllPanel
+          onClose={() => setShowSetup(false)}
+          onDone={() => { reload(); setRefreshKey((k) => k + 1); setSyncingAll(true); }}
         />
       )}
       {isAdmin && showSettings && (

@@ -345,6 +345,39 @@ export async function fetchMetaAccountInfo(token: string, adAccountId: string): 
   };
 }
 
+// What the billing monitor needs about an ad account, in as few calls as
+// possible. The status fields are the proven set (fetchMetaAccountInfo); the
+// money fields are asked for in a SEPARATE request so a token that can't read
+// them still yields a status instead of failing the whole check.
+//
+// Amounts are in the currency's minor unit (cents for USD) — Meta's reference
+// documents spend_cap that way — and null when Meta didn't report them.
+export interface MetaAccountBilling {
+  statusCode: number | null;
+  disableReason: number | null;
+  currency: string | null;
+  balance: number | null; // "Bill amount due"
+  amountSpent: number | null;
+  spendCap: number | null; // 0 / null = no cap
+}
+
+export async function fetchMetaAccountBilling(token: string, adAccountId: string): Promise<MetaAccountBilling> {
+  const info = await fetchMetaAccountInfo(token, adAccountId);
+  const num = (v: unknown): number | null => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  let money = { balance: null as number | null, amountSpent: null as number | null, spendCap: null as number | null };
+  try {
+    const d = await metaFetch(metaUrl(normalizeAdAccountId(adAccountId), token, { fields: 'balance,amount_spent,spend_cap' }));
+    money = { balance: num(d.balance), amountSpent: num(d.amount_spent), spendCap: num(d.spend_cap) };
+  } catch {
+    // Detail only — the status above is what decides whether there is a problem.
+  }
+  return { statusCode: info.statusCode, disableReason: info.disableReason, currency: info.currency, ...money };
+}
+
 // `lead` is Meta's own total of on-Facebook (instant form) and website (pixel)
 // leads, so adding the specific types to it would count everything twice; they're
 // only used when `lead` isn't reported.

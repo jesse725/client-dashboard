@@ -93,6 +93,9 @@ const FLAG_COLOR: Record<FlagKey, string> = {
   no_recent_leads: 'var(--red)',
   results_missing: 'var(--yellow)',
   needs_mapping: 'var(--yellow)',
+  // While a billing problem stands the ads are (or are about to be) off.
+  meta_billing: 'var(--red)',
+  meta_account: 'var(--yellow)',
   low_contact_rate: 'var(--yellow)',
   low_booking_rate: 'var(--yellow)',
   low_show_rate: 'var(--yellow)',

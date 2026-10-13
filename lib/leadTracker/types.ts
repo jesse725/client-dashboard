@@ -171,3 +171,54 @@ export interface SyncResultDto {
 }
 
 export type SettingsResponse = TrackerSettings;
+
+export interface BillingAlertDto {
+  clientId: number;
+  clientName: string;
+  // billing = a payment / spending-limit problem; account = disabled, under review, closed…
+  kind: 'billing' | 'account';
+  severity: 'error' | 'warn';
+  headline: string;
+  detail: string;
+  // When this same problem was first seen.
+  since: string | null;
+  checkedAt: string;
+  // Meta couldn't be asked last time, so this is the last known state.
+  checkError: string | null;
+}
+
+export interface AlertsResponse {
+  viewer: { level: ViewerLevel };
+  asOf: string;
+  alerts: BillingAlertDto[];
+  // Clients whose Meta ad account is being watched, and when the last check ran.
+  monitored: number;
+  lastCheckedAt: string | null;
+}
+
+// ── One-click setup of every client ─────────────────────────────────────────
+export interface SetupGroup {
+  // Clients whose situation is identical (a shared pipeline template means most are).
+  clients: { id: number; name: string }[];
+  // Stages that would be mapped, and to what — straight from the suggestions.
+  willMap: { stage: string; as: string }[];
+  // Stages with no suggestion: a person has to choose.
+  needsChoice: string[];
+}
+
+export interface SetupPreview {
+  groups: SetupGroup[];
+  clientsToSetUp: number;
+  stagesToMap: number;
+  stagesNeedingChoice: number;
+  // Clients with no stage list yet (never synced, or no GoHighLevel pipeline).
+  noStagesYet: { id: number; name: string }[];
+}
+
+export interface SetupResult {
+  mapped: { clientId: number; clientName: string; stages: number }[];
+  needsChoice: { clientId: number; clientName: string; stages: string[] }[];
+  errors: { clientId: number; clientName: string; error: string }[];
+  // A pass over every client's leads was started.
+  syncStarted: boolean;
+}

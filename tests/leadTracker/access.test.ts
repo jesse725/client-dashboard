@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '@/lib/db';
 import { TrackerAccessError, actorFromSession, trackerRoute } from '@/lib/leadTracker/access';
 import * as store from '@/lib/leadTracker/store';
@@ -20,6 +20,14 @@ const ROUTES: Record<string, Call[]> = {
   'app/api/tracker/leads/[id]/route.ts': [{ method: 'GET', level: 'view', url: '/api/tracker/leads/1', params: { id: '1' } }],
   'app/api/tracker/export/route.ts': [{ method: 'GET', level: 'admin', url: '/api/tracker/export' }],
   'app/api/tracker/sync/route.ts': [{ method: 'POST', level: 'view', url: '/api/tracker/sync', body: { clientId: 1 } }],
+  'app/api/tracker/setup/route.ts': [
+    { method: 'GET', level: 'admin', url: '/api/tracker/setup' },
+    { method: 'POST', level: 'admin', url: '/api/tracker/setup', body: { confirm: true } },
+  ],
+  'app/api/tracker/alerts/route.ts': [
+    { method: 'GET', level: 'view', url: '/api/tracker/alerts' },
+    { method: 'POST', level: 'view', url: '/api/tracker/alerts', body: { refresh: true } },
+  ],
   'app/api/tracker/settings/route.ts': [
     { method: 'GET', level: 'admin', url: '/api/tracker/settings' },
     { method: 'PUT', level: 'admin', url: '/api/tracker/settings', body: {} },
@@ -78,6 +86,13 @@ beforeAll(() => {
 beforeEach(() => {
   currentSession = null;
   resetTrackerData();
+  // Some routes (sync, stage refresh, setup) would call GoHighLevel if a client
+  // with credentials existed. Nothing here may touch the real network.
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network disabled in tests'); }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('route inventory', () => {

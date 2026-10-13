@@ -13,6 +13,7 @@ import {
 import CallNotesSection from '@/components/CallNotesSection';
 import MetaHealthView from '@/components/MetaHealthView';
 import LeadTrackerSection from '@/components/leadTracker/LeadTrackerSection';
+import BillingAlerts from '@/components/leadTracker/BillingAlerts';
 
 // Leaflet needs `window`, so the map is client-only — and only downloaded when
 // someone actually opens the Map tab.
@@ -1023,6 +1024,9 @@ export default function TrackerPage() {
 
       <div className="px-6 py-6">
         {/* The sync banner is about Meta/GHL data — the map doesn't use it, and Meta Health goes deeper */}
+        {/* Failed payments on a client's ad account: the ads have stopped (or are about to). The Lead Tracker tab shows its own copy. */}
+        {view !== 'leads' && <BillingAlerts variant="banner" />}
+
         {view !== 'map' && view !== 'meta' && view !== 'leads' && <SyncIssuesBanner clients={clients} loadError={loadError} ghlError={ghlError} />}
 
         {view === 'overview' && <OverviewTable clients={clients} onSelect={setSelectedClient} />}

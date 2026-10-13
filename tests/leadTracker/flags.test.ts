@@ -25,6 +25,7 @@ function input(over: Partial<FlagInput> = {}): FlagInput {
     mappingComplete: true,
     unmappedStages: 0,
     unmappedStageNames: [],
+    metaAlert: null,
     dateLaunched: '2026-01-01',
     nowIso: NOW,
     provisional: false,
