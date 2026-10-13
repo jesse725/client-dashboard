@@ -40,6 +40,10 @@ export const MIN_LEADS_FOR_RATE_FLAGS = 10;
 
 export const DEFAULT_STANDARDS: Record<StageKey, Standard> = {
   new: { text: 'Call within 5 minutes', unit: 'minutes', value: 5 },
+  // No clock by default: the agency hasn't said how long a lead may sit between
+  // attempts. Give it one (hours / same day / …) and attempts that are overdue
+  // appear under "Needs a call".
+  attempting: { text: 'Keep trying until they respond or it is Dead', unit: 'none', value: 0 },
   contacted: { text: 'Follow up until booked or Dead', unit: 'none', value: 0 },
   booked: { text: 'Confirm the day before', unit: 'none', value: 0 },
   rescheduled: { text: 'Same day, and confirm the day before', unit: 'same_day', value: 0 },

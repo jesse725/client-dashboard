@@ -469,7 +469,7 @@ describe('mapping changes re-derive the mirror', () => {
     const a = setup([], {});
     const b = setup([], {});
     expect(() => saveMapping(admin, a.id, { assignments: [{ ghlStageId: 'nope', canonicalStage: 'new' }] })).toThrow(/does not belong/);
-    expect(() => saveMapping(admin, b.id, { assignments: [{ ghlStageId: 's-new', canonicalStage: 'not-a-stage' }] })).toThrow(/ten tracker stages/);
+    expect(() => saveMapping(admin, b.id, { assignments: [{ ghlStageId: 's-new', canonicalStage: 'not-a-stage' }] })).toThrow(/one of the tracker stages/);
   });
 
   it('keeps the invariant across a busy sequence of moves, mapping edits and re-syncs', async () => {

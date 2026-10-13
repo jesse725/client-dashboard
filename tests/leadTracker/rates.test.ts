@@ -80,6 +80,12 @@ describe('computeFunnel', () => {
     });
   });
 
+  it('a lead being called but not yet responding is a lead, not a contact', () => {
+    const f = computeFunnel([lead('new'), lead('attempting'), lead('attempting'), lead('contacted')], NOW);
+    expect(f.total).toBe(4);
+    expect(f.contact).toMatchObject({ num: 1, den: 4, pct: 25 });
+  });
+
   it('leaves unmapped leads out of every rate (but still counts them in total)', () => {
     const f = computeFunnel([lead(null), lead(null), lead('contacted')], NOW);
     expect(f.total).toBe(3);

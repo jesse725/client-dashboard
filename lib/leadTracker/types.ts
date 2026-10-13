@@ -70,6 +70,9 @@ export interface LeadDto {
   stage: StageKey | null;
   ghlStageName: string | null;
   ghlStatus: string | null;
+  // When the lead entered its current GoHighLevel stage (may be a later point
+  // than stageChangedAt when several GHL stages share one tracker stage).
+  ghlStageChangedAt: string | null;
   source: string | null;
   createdAt: string;
   stageChangedAt: string;

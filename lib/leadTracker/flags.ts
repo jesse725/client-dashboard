@@ -50,6 +50,8 @@ export interface FlagInput {
   // Every active stage in the client's pipeline has a confirmed mapping.
   mappingComplete: boolean;
   unmappedStages: number;
+  // Their names, in pipeline order (so the flag can say WHICH ones).
+  unmappedStageNames: string[];
   // clients.date_launched (YYYY-MM-DD), when set.
   dateLaunched: string | null;
   nowIso: string;
@@ -97,10 +99,14 @@ export function evaluateFlags(input: FlagInput): Flag[] {
 
   // ── Mapping ──
   if (!input.mappingComplete) {
+    const n = input.unmappedStages;
+    const shown = input.unmappedStageNames.slice(0, 5).map((s) => `"${s}"`);
+    const more = input.unmappedStageNames.length - shown.length;
+    const which = shown.length > 0 ? `: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}` : '';
     flags.push({
       key: 'needs_mapping',
       label: 'Needs mapping',
-      detail: `${input.unmappedStages} GoHighLevel stage${input.unmappedStages === 1 ? '' : 's'} not mapped to a tracker stage yet. Leads in them show as Unmapped and rates are not flagged.`,
+      detail: `${n} GoHighLevel stage${n === 1 ? '' : 's'} not mapped to a tracker stage yet${which}. Leads in ${n === 1 ? 'it show' : 'them show'} as Unmapped and rates are not flagged until this is done.`,
     });
   }
 

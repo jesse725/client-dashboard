@@ -470,12 +470,27 @@ export function countUnmappedActive(clientId: number): { total: number; unmapped
   return { total: r.total ?? 0, unmapped: r.unmapped ?? 0 };
 }
 
-export function unmappedCountsByClient(): Map<number, { total: number; unmapped: number }> {
-  const out = new Map<number, { total: number; unmapped: number }>();
+export interface MappingSummary {
+  total: number;
+  unmapped: number;
+  // In pipeline order — what the "Needs mapping" flag names.
+  unmappedNames: string[];
+}
+
+export function mappingSummaryByClient(): Map<number, MappingSummary> {
+  const out = new Map<number, MappingSummary>();
   for (const r of getDb().prepare(
-    `SELECT client_id, COUNT(*) AS total, SUM(CASE WHEN canonical_stage IS NULL THEN 1 ELSE 0 END) AS unmapped
-     FROM tracker_stage_map WHERE active = 1 GROUP BY client_id`,
-  ).all() as Raw[]) out.set(r.client_id, { total: r.total, unmapped: r.unmapped ?? 0 });
+    `SELECT client_id, ghl_stage_name, canonical_stage FROM tracker_stage_map
+     WHERE active = 1 ORDER BY client_id, position, ghl_stage_name`,
+  ).all() as Raw[]) {
+    let e = out.get(r.client_id);
+    if (!e) { e = { total: 0, unmapped: 0, unmappedNames: [] }; out.set(r.client_id, e); }
+    e.total++;
+    if (r.canonical_stage === null) {
+      e.unmapped++;
+      e.unmappedNames.push(r.ghl_stage_name);
+    }
+  }
   return out;
 }
 

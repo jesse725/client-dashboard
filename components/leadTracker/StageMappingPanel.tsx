@@ -1,6 +1,6 @@
 'use client';
 // Admin-only: tell the tracker what each of a client's GoHighLevel stages means
-// in its ten-stage vocabulary. Suggestions are pre-filled but are only a
+// in the tracker's stage vocabulary. Suggestions are pre-filled but are only a
 // starting point — nothing is applied until the admin saves.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';

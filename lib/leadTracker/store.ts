@@ -64,7 +64,7 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
   const windowLeads = group(repo.leadsCreatedSince(windowStartIso));
   const recent = repo.recentLeadCounts(recentStartIso);
   const action = group(repo.openLeadsInStages(['new', 'showed']));
-  const stageCounts = repo.unmappedCountsByClient();
+  const mappingSummaries = repo.mappingSummaryByClient();
 
   let newestSyncMs: number | null = null;
   const rows: OverviewClient[] = clients.map((c) => {
@@ -96,7 +96,7 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
       }
     }
 
-    const sc = stageCounts.get(c.id) ?? { total: 0, unmapped: 0 };
+    const sc = mappingSummaries.get(c.id) ?? { total: 0, unmapped: 0, unmappedNames: [] };
     const provisional = st?.firstSyncAt ? windowStartIso < st.firstSyncAt : false;
 
     const flags: Flag[] = churned ? [] : evaluateFlags({
@@ -116,6 +116,7 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
       },
       mappingComplete: sc.unmapped === 0,
       unmappedStages: sc.unmapped,
+      unmappedStageNames: sc.unmappedNames,
       dateLaunched: c.dateLaunched,
       nowIso,
       provisional,
@@ -279,6 +280,7 @@ function toLeadDto(r: LeadListRow, nowMs: number, base: string): LeadDto {
     stage: r.currentStage,
     ghlStageName: r.ghlStageName,
     ghlStatus: r.ghlStatus,
+    ghlStageChangedAt: r.ghlStageChangedAt,
     source: r.source,
     createdAt: r.createdAt,
     stageChangedAt: r.stageChangedAt,
@@ -459,7 +461,7 @@ export function saveMapping(
   const assignments: { ghlStageId: string; canonicalStage: StageKey }[] = [];
   for (const a of list as { ghlStageId?: unknown; canonicalStage?: unknown }[]) {
     if (typeof a?.ghlStageId !== 'string' || !known.has(a.ghlStageId)) throw new TrackerInputError('That stage does not belong to this client.');
-    if (!isStageKey(a.canonicalStage)) throw new TrackerInputError('Choose one of the ten tracker stages.');
+    if (!isStageKey(a.canonicalStage)) throw new TrackerInputError('Choose one of the tracker stages.');
     assignments.push({ ghlStageId: a.ghlStageId, canonicalStage: a.canonicalStage });
   }
 

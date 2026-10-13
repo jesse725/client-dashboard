@@ -215,13 +215,13 @@ export default function ClientOverview({
                 {header('flags', 'Flags')}
                 {header('leads', 'Leads', 'center')}
                 {STAGE_KEYS.map((k) => (
-                  <th key={k} className="text-center px-1.5 py-3 text-[10px] font-semibold uppercase tracking-tight whitespace-nowrap"
+                  <th key={k} className="text-center px-1 py-3 text-[10px] font-semibold uppercase tracking-tight whitespace-nowrap"
                     style={{ color: STAGE_COLORS[k] }} title={`${STAGE_LABELS[k]} — leads in the window currently in this stage`}>
                     {STAGE_SHORT[k]}
                   </th>
                 ))}
                 {anyUnmappedLeads && (
-                  <th className="text-center px-1.5 py-3 text-[10px] font-semibold uppercase tracking-tight whitespace-nowrap"
+                  <th className="text-center px-1 py-3 text-[10px] font-semibold uppercase tracking-tight whitespace-nowrap"
                     style={{ color: 'var(--yellow)' }} title="Leads in a stage that has not been mapped yet">Unmapped</th>
                 )}
                 {header('contact', 'Contact', 'center')}
@@ -250,12 +250,12 @@ export default function ClientOverview({
                   </td>
                   <td className="px-2.5 py-3 text-center font-semibold">{c.leads}</td>
                   {STAGE_KEYS.map((k: StageKey) => (
-                    <td key={k} className="px-1.5 py-3 text-center" style={{ color: c.byStage[k] > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
+                    <td key={k} className="px-1 py-3 text-center" style={{ color: c.byStage[k] > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
                       {c.byStage[k] || '–'}
                     </td>
                   ))}
                   {anyUnmappedLeads && (
-                    <td className="px-1.5 py-3 text-center" style={{ color: c.byStage.unmapped > 0 ? 'var(--yellow)' : 'var(--text-muted)' }}>
+                    <td className="px-1 py-3 text-center" style={{ color: c.byStage.unmapped > 0 ? 'var(--yellow)' : 'var(--text-muted)' }}>
                       {c.byStage.unmapped || '–'}
                     </td>
                   )}

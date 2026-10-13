@@ -85,4 +85,35 @@ describe('deriveLead', () => {
     expect(before.reachedOrder).toBe(3);
     expect(after.reachedOrder).toBe(2);
   });
+
+  describe('Attempting', () => {
+    const attempts = { ...mapping, 's-a1': 'attempting', 's-a2': 'attempting' } as Record<string, StageKey | null>;
+
+    it('has no call clock and does not count as contacted', () => {
+      const d = deriveLead({ ...base, ghlStageId: 's-a1', prev: { currentStage: 'new', stageChangedAt: base.createdAt }, history: ['new'] }, ctx(attempts));
+      expect(d).toMatchObject({ currentStage: 'attempting', canonicalChanged: true, callbackDueAt: null, reachedOrder: 0 });
+    });
+
+    it('moving between attempts is not a stage change; moving on to Contacted is', () => {
+      const between = deriveLead(
+        { ...base, ghlStageId: 's-a2', prev: { currentStage: 'attempting', stageChangedAt: '2026-10-10T16:30:00.000Z' }, history: ['new', 'attempting'] },
+        ctx(attempts),
+      );
+      expect(between.canonicalChanged).toBe(false);
+      expect(between.stageChangedAt).toBe('2026-10-10T16:30:00.000Z');
+
+      const onward = deriveLead(
+        { ...base, ghlStageId: 's-contacted', prev: { currentStage: 'attempting', stageChangedAt: '2026-10-10T16:30:00.000Z' }, history: ['new', 'attempting'] },
+        ctx(attempts),
+      );
+      expect(onward).toMatchObject({ currentStage: 'contacted', canonicalChanged: true, reachedOrder: 1 });
+    });
+
+    it('gets a clock once the agency configures one', () => {
+      const withClock = { ...ctx(attempts), standards: { ...DEFAULT_STANDARDS, attempting: { text: 'Retry within 4 hours', unit: 'hours' as const, value: 4 } } };
+      // entered the attempt stage at 17:00 (lead created 16:00) → due 4 hours later
+      const d = deriveLead({ ...base, ghlStageId: 's-a1', ghlStageChangedAt: '2026-10-10T17:00:00.000Z', prev: null, history: [] }, withClock);
+      expect(d.callbackDueAt).toBe('2026-10-10T21:00:00.000Z');
+    });
+  });
 });

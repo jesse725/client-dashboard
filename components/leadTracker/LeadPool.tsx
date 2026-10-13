@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Download, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import { CALL_PRIORITY, STAGE_KEYS, STAGE_LABELS, StageKey, UNMAPPED_LABEL, isStageKey } from '@/lib/leadTracker/stages';
 import type { LeadDto, LeadsPage } from '@/lib/leadTracker/types';
-import { ErrorNote, Spinner, StageBadge, StageSummaryBar, api, fmtDate, fmtDateTime, fmtDuration } from './ui';
+import { ErrorNote, RawStageHint, Spinner, StageBadge, StageSummaryBar, api, fmtDate, fmtDateTime, fmtDuration } from './ui';
 
 export interface PoolFilters {
   clientId?: number;
@@ -260,7 +260,12 @@ export default function LeadPool({
                       style={{ borderBottom: i < data.rows.length - 1 ? '1px solid var(--border)' : 'none' }}>
                       <td className="px-4 py-3 font-semibold">{l.contactName}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{l.clientName}</td>
-                      <td className="px-4 py-3"><StageBadge stage={l.stage} raw={l.ghlStageName} /></td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <StageBadge stage={l.stage} raw={l.ghlStageName} />
+                          <RawStageHint stage={l.stage} raw={l.ghlStageName} />
+                        </div>
+                      </td>
                       <td className="px-4 py-3">{timeCell(l)}</td>
                       <td className="px-4 py-3" style={{ color: l.source ? 'var(--text)' : 'var(--text-muted)' }}>{l.source ?? '—'}</td>
                       <td className="px-4 py-3 whitespace-nowrap" title={fmtDateTime(l.createdAt)}>{fmtDate(l.createdAt)}</td>
@@ -283,7 +288,10 @@ export default function LeadPool({
               <button key={l.id} onClick={() => onOpenLead(l.id)} className="card w-full text-left p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">{l.contactName}</span>
-                  <StageBadge stage={l.stage} raw={l.ghlStageName} />
+                  <span className="flex items-center gap-2 min-w-0">
+                    <RawStageHint stage={l.stage} raw={l.ghlStageName} />
+                    <StageBadge stage={l.stage} raw={l.ghlStageName} />
+                  </span>
                 </div>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{l.clientName} · {l.source ?? 'No source'}</p>
                 <p className="text-xs">In stage {timeCell(l)}</p>

@@ -1,10 +1,14 @@
 // Canonical lead stages for the Lead Tracker. Pure and dependency-free so both
 // server code and client components can import it.
 //
-// Stored values are the snake_case keys; labels are display only.
+// Stored values are the snake_case keys; labels are display only. The list
+// has grown with the agency's process — "attempting" was added when every
+// client's pipeline gained Attempt 1 / 2 / 3 stages between a lead arriving and
+// the lead responding — which is why the database does not constrain the stage
+// column to a fixed list (it is validated here, in code).
 
 export const STAGE_KEYS = [
-  'new', 'contacted', 'booked', 'rescheduled', 'no_show',
+  'new', 'attempting', 'contacted', 'booked', 'rescheduled', 'no_show',
   'showed', 'deposit_paid', 'won', 'didnt_close', 'dead',
 ] as const;
 
@@ -12,6 +16,7 @@ export type StageKey = (typeof STAGE_KEYS)[number];
 
 export const STAGE_LABELS: Record<StageKey, string> = {
   new: 'New',
+  attempting: 'Attempting',
   contacted: 'Contacted',
   booked: 'Booked',
   rescheduled: 'Rescheduled',
@@ -27,13 +32,14 @@ export const UNMAPPED_LABEL = 'Unmapped';
 
 // Compact headers for the overview's per-stage count columns.
 export const STAGE_SHORT: Record<StageKey, string> = {
-  new: 'New', contacted: 'Cont.', booked: 'Booked', rescheduled: 'Resch.', no_show: 'No-show',
+  new: 'New', attempting: 'Attempt', contacted: 'Cont.', booked: 'Booked', rescheduled: 'Resch.', no_show: 'No-show',
   showed: 'Showed', deposit_paid: 'Deposit', won: 'Won', didnt_close: 'No close', dead: 'Dead',
 };
 
 // Same palette the rest of the dashboard already uses (see app/admin/tracker/page.tsx).
 export const STAGE_COLORS: Record<StageKey, string> = {
   new: '#38bdf8',
+  attempting: '#e879f9',
   contacted: '#6c63ff',
   booked: '#a78bfa',
   rescheduled: '#f59e0b',
@@ -47,13 +53,16 @@ export const STAGE_COLORS: Record<StageKey, string> = {
 
 export const UNMAPPED_COLOR = '#8b8fa8';
 
-// Funnel position of each stage ON the path to a sale. Booked, Rescheduled and
-// No-show are the same rung (an appointment exists); Showed and Didn't close
-// are the same rung (they showed up). Dead is deliberately absent — it is off
-// the path, so a Dead lead is judged by the furthest path stage it ever
-// reached, not by being Dead.
+// Funnel position of each stage ON the path to a sale. New and Attempting are
+// the same rung — Attempting is the lead being called but not yet responding,
+// so it must not count as "contacted" (the Contact % elsewhere on Client Success
+// counts only leads that responded). Booked, Rescheduled and No-show are the
+// same rung (an appointment exists); Showed and Didn't close are the same rung
+// (they showed up). Dead is deliberately absent — it is off the path, so a Dead
+// lead is judged by the furthest path stage it ever reached, not by being Dead.
 export const PATH_ORDER: Readonly<Partial<Record<StageKey, number>>> = {
   new: 0,
+  attempting: 0,
   contacted: 1,
   booked: 2,
   rescheduled: 2,

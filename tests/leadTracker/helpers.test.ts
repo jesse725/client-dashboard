@@ -3,7 +3,7 @@ import { csvCell, toCsv } from '@/lib/leadTracker/csv';
 import { sanitizeContactName, sanitizeError, sanitizeSource, toIso, UNNAMED_CONTACT } from '@/lib/leadTracker/sanitize';
 import { DEFAULT_SETTINGS, normalizeBaseUrl, normalizeStandards, validateSettingsPatch } from '@/lib/leadTracker/settings';
 import { suggestByName, suggestStages } from '@/lib/leadTracker/suggest';
-import { callPriorityRank, STAGE_KEYS } from '@/lib/leadTracker/stages';
+import { callPriorityRank, pathOrder, STAGE_COLORS, STAGE_KEYS, STAGE_LABELS, STAGE_SHORT } from '@/lib/leadTracker/stages';
 import { mapLimit } from '@/lib/leadTracker/pool';
 
 describe('csv', () => {
@@ -141,6 +141,19 @@ describe('stage suggestions', () => {
     expect(suggestByName('Zebra')).toBeNull();
   });
 
+  it.each([
+    'Attempt 1', 'Attempt 2', 'Attempt 3', 'Attempt1', 'attempt 2', '1st Attempt', '2nd Attempt (No Answer)', 'Attempted — No Answer',
+  ])('recognises "%s" as an attempt stage', (name) => {
+    expect(suggestByName(name)).toBe('attempting');
+  });
+
+  it('an attempt stage is never mistaken for contact, and real stages are not taken for attempts', () => {
+    expect(suggestByName('Contacted (Responded)')).toBe('contacted');
+    expect(suggestByName('Attempt 2 (Follow Up)')).toBe('attempting'); // not "contacted" via "follow up"
+    expect(suggestByName('Dead leads (5+ calls no response)')).toBe('dead');
+    expect(suggestByName('Discovery Call Booked')).toBe('booked');
+  });
+
   it('prefers the stage ids the client already confirmed at onboarding', () => {
     const out = suggestStages(
       [{ id: 'a', name: 'Zebra' }, { id: 'b', name: 'Contacted' }],
@@ -148,6 +161,34 @@ describe('stage suggestions', () => {
     );
     expect(out.get('a')).toBe('new'); // onboarding wins over "no idea"
     expect(out.get('b')).toBe('booked'); // onboarding wins over the name
+  });
+});
+
+describe('stage vocabulary', () => {
+  it('has Attempting between New and Contacted, on the same funnel rung as New', () => {
+    expect(STAGE_KEYS.indexOf('attempting')).toBe(STAGE_KEYS.indexOf('new') + 1);
+    expect(STAGE_KEYS.indexOf('contacted')).toBe(STAGE_KEYS.indexOf('attempting') + 1);
+    expect(pathOrder('attempting')).toBe(pathOrder('new'));
+    expect(pathOrder('attempting')).toBe(0);
+  });
+
+  it('every stage has a label, a short label, a colour and a default standard', () => {
+    for (const k of STAGE_KEYS) {
+      expect(STAGE_LABELS[k], k).toBeTruthy();
+      expect(STAGE_SHORT[k], k).toBeTruthy();
+      expect(STAGE_COLORS[k], k).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(DEFAULT_SETTINGS.standards[k], k).toBeDefined();
+    }
+  });
+
+  it('Attempting has no call-back clock until the agency gives it one', () => {
+    expect(DEFAULT_SETTINGS.standards.attempting.unit).toBe('none');
+  });
+
+  it('settings saved before Attempting existed still produce a complete standards map', () => {
+    const old = { ...DEFAULT_SETTINGS.standards } as Record<string, unknown>;
+    delete old.attempting;
+    expect(normalizeStandards(old).attempting).toEqual(DEFAULT_SETTINGS.standards.attempting);
   });
 });
 

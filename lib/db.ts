@@ -1,7 +1,6 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import bcrypt from 'bcryptjs';
-import { STAGE_KEYS } from './leadTracker/stages';
 
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'dashboard.db');
 
@@ -291,7 +290,11 @@ function initSchema(db: Database.Database) {
   // actor-level access check (lib/leadTracker/store.ts). Timestamps here are
   // normalised ISO-8601 UTC strings (…T…Z), never datetime('now'), so values
   // from GHL and values the tracker generates compare correctly as text.
-  const stageList = STAGE_KEYS.map((k) => `'${k}'`).join(',');
+  // The stage columns below are deliberately NOT constrained to a fixed list of
+  // values: the stage vocabulary grows with the agency's process (it already
+  // has once — see lib/leadTracker/stages.ts), and SQLite can only change a
+  // CHECK by rebuilding the table. Values are validated in code instead
+  // (isStageKey, at every place a session can write one).
   db.exec(`
     -- One row per client: sync bookkeeping. ghl_location_id / ghl_pipeline_id
     -- record what the mirror was built FROM, so re-pointing a client at another
@@ -318,8 +321,8 @@ function initSchema(db: Database.Database) {
       ghl_stage_id TEXT NOT NULL,
       ghl_stage_name TEXT NOT NULL,
       position INTEGER,
-      canonical_stage TEXT CHECK(canonical_stage IS NULL OR canonical_stage IN (${stageList})),
-      suggested_stage TEXT CHECK(suggested_stage IS NULL OR suggested_stage IN (${stageList})),
+      canonical_stage TEXT,
+      suggested_stage TEXT,
       confirmed_at TEXT,
       confirmed_by TEXT,
       active INTEGER NOT NULL DEFAULT 1,
@@ -338,7 +341,7 @@ function initSchema(db: Database.Database) {
       ghl_stage_name TEXT,
       ghl_status TEXT,
       ghl_stage_changed_at TEXT,
-      current_stage TEXT CHECK(current_stage IS NULL OR current_stage IN (${stageList})),
+      current_stage TEXT,
       created_at TEXT NOT NULL,
       stage_changed_at TEXT NOT NULL,
       appointment_at TEXT,
@@ -360,8 +363,8 @@ function initSchema(db: Database.Database) {
     CREATE TABLE IF NOT EXISTS tracker_lead_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       lead_id INTEGER NOT NULL REFERENCES tracker_leads(id) ON DELETE CASCADE,
-      from_stage TEXT CHECK(from_stage IS NULL OR from_stage IN (${stageList})),
-      to_stage TEXT NOT NULL CHECK(to_stage IN (${stageList})),
+      from_stage TEXT,
+      to_stage TEXT NOT NULL,
       from_ghl_stage_id TEXT,
       to_ghl_stage_id TEXT,
       occurred_at TEXT NOT NULL,

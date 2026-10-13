@@ -24,6 +24,7 @@ function input(over: Partial<FlagInput> = {}): FlagInput {
     sync: { status: 'ok', lastSyncAt: NOW, lastError: null, minutesSinceSuccess: 2 },
     mappingComplete: true,
     unmappedStages: 0,
+    unmappedStageNames: [],
     dateLaunched: '2026-01-01',
     nowIso: NOW,
     provisional: false,
@@ -73,9 +74,24 @@ describe('rate flags', () => {
   });
 
   it('are suppressed while any stage is unmapped, and say so via Needs mapping', () => {
-    const k = keys(input({ mappingComplete: false, unmappedStages: 2, funnel: funnel({ contact: r(1, 50) }) }));
+    const k = keys(input({ mappingComplete: false, unmappedStages: 2, unmappedStageNames: ['Attempt 1', 'Attempt 2'], funnel: funnel({ contact: r(1, 50) }) }));
     expect(k).toContain('needs_mapping');
     expect(k).not.toContain('low_contact_rate');
+  });
+
+  it('Needs mapping names the stages that still need a choice', () => {
+    const f = evaluateFlags(input({ mappingComplete: false, unmappedStages: 3, unmappedStageNames: ['Attempt 1', 'Attempt 2', 'Attempt 3'] }))
+      .find((x) => x.key === 'needs_mapping')!;
+    expect(f.detail).toContain('"Attempt 1", "Attempt 2", "Attempt 3"');
+    expect(f.detail).toMatch(/^3 GoHighLevel stages/);
+  });
+
+  it('Needs mapping does not run on when a pipeline has many unmapped stages', () => {
+    const names = Array.from({ length: 9 }, (_, i) => `Stage ${i + 1}`);
+    const f = evaluateFlags(input({ mappingComplete: false, unmappedStages: 9, unmappedStageNames: names }))
+      .find((x) => x.key === 'needs_mapping')!;
+    expect(f.detail).toContain('and 4 more');
+    expect(f.detail).not.toContain('Stage 9');
   });
 
   it('carry a provisional caveat when the window predates tracking', () => {

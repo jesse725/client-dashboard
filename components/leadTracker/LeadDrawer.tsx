@@ -88,6 +88,9 @@ export default function LeadDrawer({ leadId, onClose }: { leadId: number; onClos
 
               <div>
                 <Row label="In this stage since">{fmtDateTime(lead.stageChangedAt)}</Row>
+                {lead.ghlStageName && lead.ghlStageChangedAt && lead.ghlStageChangedAt !== lead.stageChangedAt && (
+                  <Row label={`In “${lead.ghlStageName}” since`}>{fmtDateTime(lead.ghlStageChangedAt)}</Row>
+                )}
                 <Row label="Call-back standard">{std?.text ?? '—'}{std && UNIT[std.unit] ? ` (${std.value} ${UNIT[std.unit]})` : ''}</Row>
                 <Row label="Call due by">{lead.callbackDueAt ? fmtDateTime(lead.callbackDueAt) : '—'}</Row>
                 <Row label="Source">{lead.source ?? '—'}</Row>

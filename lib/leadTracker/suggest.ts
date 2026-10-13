@@ -22,6 +22,9 @@ const NAME_RULES: [RegExp, StageKey][] = [
   [/\b(dead|unqualified|disqualified|not interested|wrong number|out of area|spam|dnc|lost)\b/i, 'dead'],
   [/\b(quoted|showed|show(ed)? up|attended|estimate (given|sent)|proposal)\b/i, 'showed'],
   [/\b(booked|scheduled|appointment|discovery|in[\s-]?person|in[\s-]?home)\b/i, 'booked'],
+  // "Attempt 1/2/3", "1st Attempt", "Attempted", "Attempt1" — a call was made, no
+  // response yet. Before "contacted" so "Attempt 2 (Follow Up)" isn't taken for it.
+  [/\battempt/i, 'attempting'],
   [/\b(contacted|responded|reached|engaged|follow[\s-]?up|nurture|timeline)\b/i, 'contacted'],
   [/\b(new|incoming|fresh|hot|uncontacted)\b|^\s*leads?\b/i, 'new'],
 ];

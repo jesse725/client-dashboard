@@ -73,6 +73,20 @@ export function StageBadge({ stage, raw }: { stage: StageKey | null; raw?: strin
   );
 }
 
+// The lead's own GoHighLevel stage name ("Attempt 2"), shown beside the tracker
+// stage when it says something the tracker stage doesn't — several GHL stages
+// can share one tracker stage, and this is how Attempt 1 / 2 / 3 stay apart.
+export function RawStageHint({ stage, raw }: { stage: StageKey | null; raw: string | null | undefined }) {
+  const name = raw?.trim();
+  if (!name) return null;
+  if (stage && name.toLowerCase() === STAGE_LABELS[stage].toLowerCase()) return null;
+  return (
+    <span className="text-xs truncate" style={{ color: 'var(--text-muted)', maxWidth: 170 }} title={`GoHighLevel stage: ${name}`}>
+      {name}
+    </span>
+  );
+}
+
 const FLAG_COLOR: Record<FlagKey, string> = {
   sync_error: 'var(--red)',
   leads_waiting: 'var(--red)',
