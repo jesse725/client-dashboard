@@ -66,6 +66,7 @@ interface ClientRow {
   show_pct: number | null;
   recent_cpl_3d: number | null; // overall CPL over the last 3 days
   recent_cpl_7d: number | null; // overall CPL over the last 7 days
+  recent_leads_7d: number | null; // leads created in the last 7 days (null = unknown, not zero)
 }
 
 // GHL Client Success pipeline stage → kanban column mapping
@@ -443,6 +444,7 @@ function KanbanCard({ c, onUpdate, ghlStage, onClick }: {
 // ── Overview Table ────────────────────────────────────────────────────────────
 function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: (c: ClientRow) => void }) {
   const active = clients.filter(c => c.client_status !== 'Churned');
+  const notReporting7d = active.filter(c => c.recent_leads_7d == null).length;
   // Churned clients sink to the bottom — still listed, just out of the way.
   // Array.sort is stable, so everyone else keeps the order the API gave them.
   const ordered = [...clients].sort((a, b) => Number(a.client_status === 'Churned') - Number(b.client_status === 'Churned'));
@@ -450,7 +452,7 @@ function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: 
   return (
     <div className="space-y-4">
       {/* Summary bar */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
         {[
           { label: 'Active Clients',   value: String(active.length),                                          color: 'var(--accent)' },
           { label: 'MRR',              value: sumRetainer(active), color: 'var(--green)' },
@@ -462,6 +464,12 @@ function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: 
             subWarn: active.some(c => c.meta_error),
           },
           { label: 'Total Leads',      value: String(active.reduce((s, c) => s + c.cached_leads, 0)),        color: 'var(--yellow)' },
+          {
+            label: 'Total Leads (Last 7 Days)', value: String(active.reduce((s, c) => s + (c.recent_leads_7d ?? 0), 0)), color: 'var(--accent)',
+            // A client GoHighLevel isn't answering for is left out of the total, not counted as 0.
+            sub: notReporting7d > 0 ? `${notReporting7d} client${notReporting7d === 1 ? '' : 's'} not reporting` : undefined,
+            subWarn: true,
+          },
           { label: 'Jobs Closed',      value: String(active.reduce((s, c) => s + c.closed_deals, 0)),        color: 'var(--green)' },
           { label: 'At Risk',          value: String(clients.filter(c => c.client_status === 'At Risk').length), color: '#f59e0b' },
         ].map(s => (
@@ -481,7 +489,7 @@ function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: 
           <table className="w-full text-sm" style={{ minWidth: 900 }}>
             <thead>
               <tr style={{ background: 'var(--surface-2)', borderBottom: '1px solid var(--border)' }}>
-                {['Client', 'Status', 'Stage', 'Tenure', 'Retainer', 'Ad Spend', 'CPL', 'CPL (3d)', 'CPL (7d)', 'Best Ad', 'Last Lead', 'Leads', 'Contact %', 'Appointments', 'Shows', 'Cost/Appointment', 'Jobs Closed', 'Close %', 'Check-ins', 'Sentiment', 'Next Billing'].map(h => (
+                {['Client', 'Status', 'Stage', 'Tenure', 'Retainer', 'Ad Spend', 'CPL', 'CPL (3d)', 'CPL (7d)', 'Best Ad', 'Last Lead', 'Leads', 'Leads (7d)', 'Contact %', 'Appointments', 'Shows', 'Cost/Appointment', 'Jobs Closed', 'Close %', 'Check-ins', 'Sentiment', 'Next Billing'].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{h}</th>
                 ))}
               </tr>
@@ -566,6 +574,10 @@ function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: 
                           <AlertTriangle size={11} className="inline ml-1" style={{ color: 'var(--red)' }} />
                         </span>
                       )}
+                    </td>
+                    <td className="px-4 py-3 text-center font-bold" style={{ color: c.recent_leads_7d == null ? 'var(--text-muted)' : 'var(--text)' }}
+                      title={c.recent_leads_7d == null ? 'Unknown — GoHighLevel is not answering for this client' : 'Leads created in the last 7 days (the count the 7-day CPL divides by)'}>
+                      {c.recent_leads_7d != null ? c.recent_leads_7d : '—'}
                     </td>
                     <td className="px-4 py-3 text-center font-semibold" style={{ color: c.contact_pct == null ? 'var(--text-muted)' : c.contact_pct >= 60 ? 'var(--green)' : c.contact_pct >= 30 ? 'var(--yellow)' : 'var(--red)' }}>
                       {c.contact_pct != null ? `${Math.round(c.contact_pct)}%` : '—'}

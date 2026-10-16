@@ -85,6 +85,10 @@ export async function GET(req: Request) {
       no_show: 0, shows: 0, show_pct: null as number | null,
       recent_cpl_3d: null as number | null,
       recent_cpl_7d: null as number | null,
+      // Leads created in the last 7 days — the very count recent_cpl_7d divides
+      // spend by. null = unknown (GoHighLevel isn't answering for this client),
+      // which is not the same as "zero leads".
+      recent_leads_7d: null as number | null,
     };
     try {
       const live = await getLiveClientStats(c, agencyGhlKey, { refresh });
@@ -133,6 +137,8 @@ export async function GET(req: Request) {
       row.last_lead_at = perf.lastLeadAt;
       row.recent_cpl_3d = perf.recent.find((r) => r.days === 3)?.cpl ?? null;
       row.recent_cpl_7d = perf.recent.find((r) => r.days === 7)?.cpl ?? null;
+      // Unknown, never a guessed 0, when either GoHighLevel read behind it fell short.
+      row.recent_leads_7d = row.ghl_error || perf.leadsError ? null : (perf.recent.find((r) => r.days === 7)?.leads ?? null);
       // Either Meta call may be the one that trips (rate limits hit one and not
       // the other) — keep whichever reason there is.
       if (!row.meta_error && perf.metaError) row.meta_error = perf.metaError;

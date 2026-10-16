@@ -30,6 +30,10 @@ export interface ClientAdPerformance {
   lastLeadAt: string | null; // most recent lead across the WHOLE pipeline (not just ad-attributed)
   recent: RecentWindowStat[]; // one entry per RECENT_WINDOWS value, in order
   metaError: string | null; // Meta credentials are saved but the ad-level call failed (or is stale) — why
+  // The GoHighLevel read behind lastLeadAt and every recent[].leads stopped short
+  // (a page failed), so those are what was read, not what exists — a lead COUNT
+  // taken from a partial list is wrong in the low direction, and can read as 0.
+  leadsError: string | null;
 }
 
 // ── Lead → ad attribution ───────────────────────────────────────────────────
@@ -146,11 +150,16 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
   });
 
   let opps: AttributableOpp[] = [];
+  const leadRead: { error: string | null } = { error: null };
   if (client.ghl_location_id && client.ghl_pipeline_id) {
     const apiKey = resolveApiKey(client.ghl_api_key, agencyGhlKey);
     // No key at all would just be a guaranteed 401 — the reason for that is
     // reported by getLiveClientStats, so skip the doomed request here.
-    if (apiKey) opps = await fetchGHLOpportunitiesRaw(apiKey, client.ghl_location_id, client.ghl_pipeline_id);
+    if (apiKey) {
+      opps = await fetchGHLOpportunitiesRaw(apiKey, client.ghl_location_id, client.ghl_pipeline_id, {
+        onIncomplete: (why) => { leadRead.error = why; },
+      });
+    }
   }
 
   // Last lead across the whole pipeline, regardless of ad attribution or Meta
@@ -166,7 +175,7 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
   const recentWithoutSpend: RecentWindowStat[] = windows.map((w, i) => ({ days: w.days, cpl: null, leads: recentLeads[i] }));
 
   if (!client.meta_access_token || !client.meta_ad_account_id) {
-    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: null };
+    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: null, leadsError: leadRead.error };
   }
 
   // lastLeadAt above comes purely from GHL, so a Meta failure must not take it
@@ -187,7 +196,7 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
     recentSpends = spends;
     if (got.stale) metaError = `${got.error} Showing per-ad figures from ${ageLabel(got.fetchedAt)}.`;
   } catch (e) {
-    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: metaErrorMessage(e) };
+    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: metaErrorMessage(e), leadsError: leadRead.error };
   }
 
   const attribution = attributeLeads(opps, adStats, since);
@@ -224,5 +233,5 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
     return { days: w.days, cpl: spend != null && recentLeads[i] > 0 ? spend / recentLeads[i] : null, leads: recentLeads[i] };
   });
 
-  return { ads, bestCpl, bestAdName, lastLeadAt, recent, metaError };
+  return { ads, bestCpl, bestAdName, lastLeadAt, recent, metaError, leadsError: leadRead.error };
 }

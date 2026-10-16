@@ -158,7 +158,11 @@ async function fetchAllOpportunitiesRaw(
   apiKey: string,
   locationId: string,
   pipelineId: string,
-  opts: { strict?: boolean } = {}
+  // onIncomplete: lenient mode hands back whatever it had read before a page
+  // failed, without saying so. A caller whose answer is WRONG on a partial list
+  // (a lead count — a short list reads as "fewer leads", or "none") passes this
+  // to be told why the list stopped short; nothing else about the read changes.
+  opts: { strict?: boolean; onIncomplete?: (why: string) => void } = {}
 ): Promise<any[]> {
   const headers = v2Headers(apiKey);
   const limit = 100;
@@ -176,6 +180,7 @@ async function fetchAllOpportunitiesRaw(
     const res = await fetch(url, { headers });
     if (!res.ok) {
       if (opts.strict) throw new Error(await describeGhlFailure(res));
+      opts.onIncomplete?.(await describeGhlFailure(res));
       break;
     }
     const data = await res.json();
@@ -192,7 +197,10 @@ async function fetchAllOpportunitiesRaw(
     startAfterId = data.meta?.startAfterId;
     // A full page with no cursor to continue from can't be paginated safely
     // — stop rather than risk re-fetching the same page forever.
-    if (!startAfter || !startAfterId) break;
+    if (!startAfter || !startAfterId) {
+      opts.onIncomplete?.('GoHighLevel returned a full page of opportunities but no way to fetch the next one.');
+      break;
+    }
   }
 
   return allOpps;
@@ -308,9 +316,10 @@ export interface GHLOpportunityRaw {
 export async function fetchGHLOpportunitiesRaw(
   apiKey: string,
   locationId: string,
-  pipelineId: string
+  pipelineId: string,
+  opts: { onIncomplete?: (why: string) => void } = {}
 ): Promise<GHLOpportunityRaw[]> {
-  return fetchAllOpportunitiesRaw(apiKey, locationId, pipelineId) as Promise<GHLOpportunityRaw[]>;
+  return fetchAllOpportunitiesRaw(apiKey, locationId, pipelineId, opts) as Promise<GHLOpportunityRaw[]>;
 }
 
 // Exported for callers that need the raw opportunities plus fields
