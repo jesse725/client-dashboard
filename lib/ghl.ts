@@ -14,6 +14,23 @@ export function v2Headers(apiKey: string) {
   };
 }
 
+// Nothing here used to time out, so one hung GoHighLevel request held the whole
+// Client Success load (and its "Loading…" screen) open indefinitely. HighLevel
+// answers in well under a second normally; 20 s is for a bad day, not a budget.
+const GHL_REQUEST_TIMEOUT_MS = 20_000;
+
+async function ghlFetch(url: string, headers: Record<string, string>): Promise<Response> {
+  try {
+    return await fetch(url, { headers, signal: AbortSignal.timeout(GHL_REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name;
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new Error(`GoHighLevel didn't answer within ${GHL_REQUEST_TIMEOUT_MS / 1000} seconds.`);
+    }
+    throw e;
+  }
+}
+
 export interface GHLLocation {
   id: string;
   name: string;
@@ -88,9 +105,7 @@ export async function fetchLocationPipelines(
   apiKey: string,
   locationId: string
 ): Promise<GHLPipeline[]> {
-  const res = await fetch(`${GHL_V2}/opportunities/pipelines?locationId=${locationId}`, {
-    headers: v2Headers(apiKey),
-  });
+  const res = await ghlFetch(`${GHL_V2}/opportunities/pipelines?locationId=${locationId}`, v2Headers(apiKey));
   if (!res.ok) return [];
   const data = await res.json();
   return (data.pipelines ?? []) as GHLPipeline[];
@@ -162,7 +177,7 @@ async function fetchAllOpportunitiesRaw(
   // failed, without saying so. A caller whose answer is WRONG on a partial list
   // (a lead count — a short list reads as "fewer leads", or "none") passes this
   // to be told why the list stopped short; nothing else about the read changes.
-  opts: { strict?: boolean; onIncomplete?: (why: string) => void } = {}
+  opts: { strict?: boolean; onIncomplete?: (why: string, info: { pageFailed: boolean }) => void } = {}
 ): Promise<any[]> {
   const headers = v2Headers(apiKey);
   const limit = 100;
@@ -177,10 +192,10 @@ async function fetchAllOpportunitiesRaw(
     // rely on whichever statuses the API happens to return when it isn't told.
     let url = `${GHL_V2}/opportunities/search?location_id=${locationId}&pipeline_id=${pipelineId}&status=all&limit=${limit}`;
     if (startAfter) url += `&startAfter=${startAfter}&startAfterId=${startAfterId}`;
-    const res = await fetch(url, { headers });
+    const res = await ghlFetch(url, headers);
     if (!res.ok) {
       if (opts.strict) throw new Error(await describeGhlFailure(res));
-      opts.onIncomplete?.(await describeGhlFailure(res));
+      opts.onIncomplete?.(await describeGhlFailure(res), { pageFailed: true });
       break;
     }
     const data = await res.json();
@@ -198,7 +213,7 @@ async function fetchAllOpportunitiesRaw(
     // A full page with no cursor to continue from can't be paginated safely
     // — stop rather than risk re-fetching the same page forever.
     if (!startAfter || !startAfterId) {
-      opts.onIncomplete?.('GoHighLevel returned a full page of opportunities but no way to fetch the next one.');
+      opts.onIncomplete?.('GoHighLevel returned a full page of opportunities but no way to fetch the next one.', { pageFailed: false });
       break;
     }
   }
@@ -317,9 +332,27 @@ export async function fetchGHLOpportunitiesRaw(
   apiKey: string,
   locationId: string,
   pipelineId: string,
-  opts: { onIncomplete?: (why: string) => void } = {}
+  opts: { onIncomplete?: (why: string, info: { pageFailed: boolean }) => void } = {}
 ): Promise<GHLOpportunityRaw[]> {
   return fetchAllOpportunitiesRaw(apiKey, locationId, pipelineId, opts) as Promise<GHLOpportunityRaw[]>;
+}
+
+// One full read of a pipeline, with the outcome attached instead of thrown or hidden.
+// The Client Success load needs the same list twice (the stage counts, and the
+// lead counts / ad attribution) — it used to read it twice, page by page; read
+// once and hand the result to both.
+export interface PipelineOppsRead {
+  opps: GHLOpportunityRaw[]; // what was read — PARTIAL when `error` is set
+  error: string | null; // why the list stopped short (a page failed, or no way to continue)
+  pageFailed: boolean; // …because HighLevel answered a page with an error (as opposed to no cursor)
+}
+
+export async function readPipelineOpps(apiKey: string, locationId: string, pipelineId: string): Promise<PipelineOppsRead> {
+  const stop: { error: string | null; pageFailed: boolean } = { error: null, pageFailed: false };
+  const opps = await fetchGHLOpportunitiesRaw(apiKey, locationId, pipelineId, {
+    onIncomplete: (why, info) => { stop.error = why; stop.pageFailed = info.pageFailed; },
+  });
+  return { opps, error: stop.error, pageFailed: stop.pageFailed };
 }
 
 // Exported for callers that need the raw opportunities plus fields

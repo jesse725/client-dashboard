@@ -67,7 +67,16 @@ interface ClientRow {
   recent_cpl_3d: number | null; // overall CPL over the last 3 days
   recent_cpl_7d: number | null; // overall CPL over the last 7 days
   recent_leads_7d: number | null; // leads created in the last 7 days (null = unknown, not zero)
+  live_as_of?: number; // epoch ms the live (GoHighLevel/Meta) figures on this row were computed
+  live_age_ms?: number; // how old they were when the server answered (server clock)
+  live_refreshing?: boolean; // newer live figures are on their way — ask again shortly
 }
+
+// While the server brings out-of-date live figures up to date (it answers at once with
+// what it has and refreshes behind the response), look again every few seconds — for up
+// to a minute — instead of leaving the old numbers up.
+const LIVE_POLL_MS = 4000;
+const LIVE_MAX_POLLS = 15;
 
 // GHL Client Success pipeline stage → kanban column mapping
 const GHL_STAGE_MAP: Record<string, string> = {
@@ -908,41 +917,65 @@ export default function TrackerPage() {
   // an empty tracker, and a not-configured GHL key quietly changed a button label.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ghlError, setGhlError] = useState<string | null>(null);
+  // The agency's own pipeline loads on its own: only the Journey board needs it, so
+  // nothing else waits for it.
+  const [ghlLoaded, setGhlLoaded] = useState(false);
+  // How many times the page has looked again for newer live figures.
+  const [polls, setPolls] = useState(0);
 
   useEffect(() => {
     if (status === 'unauthenticated' || (session && user?.role !== 'admin')) router.push('/login');
   }, [status, session, router]);
 
-  const loadData = useCallback(async (refresh = false) => {
+  const loadOverview = useCallback(async (refresh = false, poll = false) => {
     if (status !== 'authenticated') return;
+    if (!poll) setPolls(0);
     try {
-      const [overviewRes, ghlRes] = await Promise.all([
-        // refresh skips the 10-minute Meta cache (a failed refresh still shows the last good figure)
-        fetch(refresh ? '/api/admin/overview?refresh=1' : '/api/admin/overview'),
-        fetch('/api/admin/agency-pipeline'),
-      ]);
-      const data = await overviewRes.json().catch(() => null);
+      // refresh skips the 10-minute Meta cache (a failed refresh still shows the last good figure)
+      const res = await fetch(refresh ? '/api/admin/overview?refresh=1' : '/api/admin/overview');
+      const data = await res.json().catch(() => null);
       if (Array.isArray(data)) {
         setClients(data);
         setLoadError(null);
       } else {
-        setLoadError(data?.error ? String(data.error) : `the server returned ${overviewRes.status}`);
-      }
-      if (ghlRes.ok) {
-        const ghl = await ghlRes.json();
-        if (ghl.configured && ghl.opportunities) setGhlOpps(ghl.opportunities);
-        // configured:false + error means the agency key isn't set (a merely
-        // unset location/pipeline comes back without `error` and isn't a fault).
-        setGhlError(!ghl.configured && ghl.error ? String(ghl.error) : null);
+        setLoadError(data?.error ? String(data.error) : `the server returned ${res.status}`);
       }
     } catch (e: any) {
       setLoadError(`couldn't reach the server (${e?.message ?? e})`);
     } finally {
       setLoading(false);
+      if (poll) setPolls(n => n + 1);
     }
   }, [status]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  const loadAgencyPipeline = useCallback(async () => {
+    if (status !== 'authenticated') return;
+    try {
+      const res = await fetch('/api/admin/agency-pipeline');
+      if (res.ok) {
+        const ghl = await res.json();
+        if (ghl.configured && ghl.opportunities) setGhlOpps(ghl.opportunities);
+        // configured:false + error means the agency key isn't set (a merely
+        // unset location/pipeline comes back without `error` and isn't a fault).
+        setGhlError(!ghl.configured && ghl.error ? String(ghl.error) : null);
+      }
+    } catch {
+      // Journey stages fall back to time-based guesses; nothing else uses this.
+    } finally {
+      setGhlLoaded(true);
+    }
+  }, [status]);
+
+  useEffect(() => { loadOverview(); loadAgencyPipeline(); }, [loadOverview, loadAgencyPipeline]);
+
+  // The server answers with what it has kept and refreshes anything out of date behind
+  // the response — pick the new numbers up when they land.
+  const updating = polls < LIVE_MAX_POLLS && clients.some(c => c.live_refreshing);
+  useEffect(() => {
+    if (status !== 'authenticated' || syncing || !updating) return;
+    const t = setTimeout(() => loadOverview(false, true), LIVE_POLL_MS);
+    return () => clearTimeout(t);
+  }, [status, syncing, updating, polls, loadOverview]);
 
   function handleUpdate(id: number, patch: Partial<ClientRow>) {
     setClients(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
@@ -977,17 +1010,25 @@ export default function TrackerPage() {
 
   async function syncGHL() {
     setSyncing(true);
-    await loadData(true);
+    await Promise.all([loadOverview(true), loadAgencyPipeline()]);
     setSyncing(false);
   }
 
-  if (loading) return (
+  // Only the sign-in check holds the whole page up. The tabs that don't use the client
+  // rows (Lead Tracker, Map, Media Buyer) are usable at once, and the rest say what
+  // they're waiting for instead of the whole screen doing so.
+  if (status !== 'authenticated') return (
     <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--background)' }}>
       <p className="text-sm" style={{ color: 'var(--text-muted)' }}>Loading tracker…</p>
     </div>
   );
 
   const active = clients.filter(c => c.client_status !== 'Churned');
+  // Numbers that are still old after the page stopped looking for newer ones (or that a
+  // refresh behind the scenes didn't manage to replace) — worth saying so.
+  const oldestLiveMin = active.length
+    ? Math.round(Math.max(...active.map(c => c.live_age_ms ?? 0)) / 60000)
+    : 0;
 
   return (
     <div className="min-h-screen" style={{ background: 'var(--background)' }}>
@@ -1005,9 +1046,18 @@ export default function TrackerPage() {
               <TrendingUp size={13} /> Sales
             </Link>
           )}
-          <span className="text-sm font-semibold" style={{ color: 'var(--green)' }}>{sumRetainer(active)} MRR</span>
+          {!loading && <span className="text-sm font-semibold" style={{ color: 'var(--green)' }}>{sumRetainer(active)} MRR</span>}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {updating ? (
+            <span className="text-xs flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }} title="Showing the last numbers while newer ones are fetched from GoHighLevel and Meta">
+              <RefreshCw size={11} className="animate-spin" /> Updating live numbers…
+            </span>
+          ) : oldestLiveMin >= 5 && (
+            <span className="text-xs" style={{ color: 'var(--yellow)' }} title="Fetching newer numbers in the background didn't finish — press Sync GHL to pull them now">
+              Numbers from {oldestLiveMin} min ago
+            </span>
+          )}
           {/* View tabs */}
           <div className="flex rounded-lg p-0.5 gap-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
             {([
@@ -1039,17 +1089,21 @@ export default function TrackerPage() {
         {/* Failed payments on a client's ad account: the ads have stopped (or are about to). The Lead Tracker tab shows its own copy. */}
         {view !== 'leads' && <BillingAlerts variant="banner" />}
 
-        {view !== 'map' && view !== 'meta' && view !== 'leads' && <SyncIssuesBanner clients={clients} loadError={loadError} ghlError={ghlError} />}
+        {loading && ['overview', 'kanban', 'meta', 'months', 'internal'].includes(view) && (
+          <p className="text-sm py-16 text-center" style={{ color: 'var(--text-muted)' }}>Loading client data…</p>
+        )}
 
-        {view === 'overview' && <OverviewTable clients={clients} onSelect={setSelectedClient} />}
+        {!loading && view !== 'map' && view !== 'meta' && view !== 'leads' && <SyncIssuesBanner clients={clients} loadError={loadError} ghlError={ghlError} />}
+
+        {!loading && view === 'overview' && <OverviewTable clients={clients} onSelect={setSelectedClient} />}
 
         {view === 'map' && <ClientAreaMap />}
 
-        {view === 'meta' && <MetaHealthView clients={clients} isOwner={!!user?.canViewFinancials} />}
+        {!loading && view === 'meta' && <MetaHealthView clients={clients} isOwner={!!user?.canViewFinancials} />}
 
-        {view === 'months' && <MonthView clients={clients} onSelect={setSelectedClient} />}
+        {!loading && view === 'months' && <MonthView clients={clients} onSelect={setSelectedClient} />}
 
-        {view === 'internal' && <InternalView clients={clients} />}
+        {!loading && view === 'internal' && <InternalView clients={clients} />}
 
         {view === 'activitylog' && <MediaBuyerSummary />}
 
@@ -1057,7 +1111,11 @@ export default function TrackerPage() {
         {view === 'leads' && <LeadTrackerSection />}
 
         {/* ── Journey / Kanban ─────────────────────────────────────── */}
-        {view === 'kanban' && (
+        {/* Cards sit in the stage HighLevel says, so the board waits for it rather than shuffling when it arrives. */}
+        {!loading && view === 'kanban' && !ghlLoaded && (
+          <p className="text-sm py-16 text-center" style={{ color: 'var(--text-muted)' }}>Loading GoHighLevel stages…</p>
+        )}
+        {!loading && view === 'kanban' && ghlLoaded && (
           <div className="flex gap-4 overflow-x-auto pb-4" style={{ minHeight: 600 }}>
             {KANBAN_STAGES.map(stage => {
               const stageClients = clients.filter(c => getEffectiveStage(c) === stage.key);

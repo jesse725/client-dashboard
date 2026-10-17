@@ -1,4 +1,4 @@
-import { fetchGHLOpportunitiesRaw, resolveApiKey } from './ghl';
+import { readPipelineOpps, resolveApiKey, type PipelineOppsRead } from './ghl';
 import { cleanMetaToken, fetchMetaAdStats, fetchMetaAdLevelStats, metaErrorMessage, metaWindow, normalizeAdAccountId, recentWindow, zonedStartOfDay } from './meta';
 import { ageLabel, cachedMeta } from './metaCache';
 import { Client } from '@/types';
@@ -135,7 +135,8 @@ async function getRecentSpend(client: Client, since: string, until: string, opts
 
 // Single source of truth for per-ad CPL + last-lead tracking — used by both
 // the individual client dashboard and the admin Client Tracker overview.
-export async function getClientAdPerformance(client: Client, agencyGhlKey: string, opts: { refresh?: boolean } = {}): Promise<ClientAdPerformance> {
+// opts.opps: see getLiveClientStats — the pipeline read the caller already has under way.
+export async function getClientAdPerformance(client: Client, agencyGhlKey: string, opts: { refresh?: boolean; opps?: Promise<PipelineOppsRead> } = {}): Promise<ClientAdPerformance> {
   const { since } = metaWindow(client.start_date);
   // GHL's createdAt is a real UTC timestamp, so each recent-window boundary
   // needs an actual instant, not the LA-calendar-date string recentWindow
@@ -150,15 +151,15 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
   });
 
   let opps: AttributableOpp[] = [];
-  const leadRead: { error: string | null } = { error: null };
+  let leadsError: string | null = null;
   if (client.ghl_location_id && client.ghl_pipeline_id) {
     const apiKey = resolveApiKey(client.ghl_api_key, agencyGhlKey);
     // No key at all would just be a guaranteed 401 — the reason for that is
     // reported by getLiveClientStats, so skip the doomed request here.
     if (apiKey) {
-      opps = await fetchGHLOpportunitiesRaw(apiKey, client.ghl_location_id, client.ghl_pipeline_id, {
-        onIncomplete: (why) => { leadRead.error = why; },
-      });
+      const read = await (opts.opps ?? readPipelineOpps(apiKey, client.ghl_location_id, client.ghl_pipeline_id));
+      opps = read.opps;
+      leadsError = read.error;
     }
   }
 
@@ -175,7 +176,7 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
   const recentWithoutSpend: RecentWindowStat[] = windows.map((w, i) => ({ days: w.days, cpl: null, leads: recentLeads[i] }));
 
   if (!client.meta_access_token || !client.meta_ad_account_id) {
-    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: null, leadsError: leadRead.error };
+    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: null, leadsError };
   }
 
   // lastLeadAt above comes purely from GHL, so a Meta failure must not take it
@@ -196,7 +197,7 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
     recentSpends = spends;
     if (got.stale) metaError = `${got.error} Showing per-ad figures from ${ageLabel(got.fetchedAt)}.`;
   } catch (e) {
-    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: metaErrorMessage(e), leadsError: leadRead.error };
+    return { ads: [], bestCpl: null, bestAdName: null, lastLeadAt, recent: recentWithoutSpend, metaError: metaErrorMessage(e), leadsError };
   }
 
   const attribution = attributeLeads(opps, adStats, since);
@@ -233,5 +234,5 @@ export async function getClientAdPerformance(client: Client, agencyGhlKey: strin
     return { days: w.days, cpl: spend != null && recentLeads[i] > 0 ? spend / recentLeads[i] : null, leads: recentLeads[i] };
   });
 
-  return { ads, bestCpl, bestAdName, lastLeadAt, recent, metaError, leadsError: leadRead.error };
+  return { ads, bestCpl, bestAdName, lastLeadAt, recent, metaError, leadsError };
 }

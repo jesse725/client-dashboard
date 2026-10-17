@@ -282,6 +282,21 @@ function initSchema(db: Database.Database) {
     );
   `);
 
+  // The live (GoHighLevel + Meta) figures on each Client Success row, as last
+  // computed — see lib/overviewLive.ts. Kept so the page can show them at once and
+  // refresh behind it, instead of waiting on both APIs for every client on every
+  // open. config_fp is a hash of what the figures were computed FROM (keys, ids,
+  // stage mapping, spend settings): when any of it is edited the kept row is
+  // ignored rather than shown.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS overview_live_cache (
+      client_id   INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+      config_fp   TEXT NOT NULL,
+      payload     TEXT NOT NULL,
+      computed_at INTEGER NOT NULL
+    );
+  `);
+
   // Latest Meta ad-account BILLING state per client, written by the background
   // monitor in lib/metaBilling.ts (and read by the Lead Tracker flags, the team
   // portal and Client Success). One row per client. kind/severity are NULL while

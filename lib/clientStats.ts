@@ -1,5 +1,5 @@
 import { getDb } from './db';
-import { describeMissingGhlConfig, fetchGHLPipelineStats, resolveApiKey } from './ghl';
+import { computeStageBreakdown, describeMissingGhlConfig, fetchLocationPipelines, readPipelineOpps, resolveApiKey, type PipelineOppsRead } from './ghl';
 import { cleanMetaToken, fetchMetaAdStats, metaErrorMessage, metaWindow, normalizeAdAccountId, type MetaAdStats } from './meta';
 import { ageLabel, cachedMeta, type Cached } from './metaCache';
 import { Client } from '@/types';
@@ -40,7 +40,10 @@ export async function getMetaSpend(client: Client, opts: { refresh?: boolean } =
 // Single source of truth for "how much has this client actually spent on ads,
 // and how many leads/in-homes do they have" — used by both the per-client
 // dashboard and the admin Client Tracker overview so the two never disagree.
-export async function getLiveClientStats(client: Client, agencyGhlKey: string, opts: { refresh?: boolean } = {}): Promise<LiveClientStats> {
+// opts.opps: the pipeline read, if the caller already has one under way — the Client
+// Success load needs the same list for getClientAdPerformance too, so it starts one
+// read and hands it to both rather than paging through the pipeline twice.
+export async function getLiveClientStats(client: Client, agencyGhlKey: string, opts: { refresh?: boolean; opps?: Promise<PipelineOppsRead> } = {}): Promise<LiveClientStats> {
   const daysTogether = Math.max(1, Math.floor((Date.now() - new Date(client.start_date).getTime()) / 86400000));
 
   let leads = 0;
@@ -55,16 +58,22 @@ export async function getLiveClientStats(client: Client, agencyGhlKey: string, o
       if (!apiKey) {
         throw new Error('No GoHighLevel API key is saved for this client and no agency key is set (Admin Settings > GHL Sync).');
       }
-      // strict: a failed page must throw rather than quietly return a partial
-      // (or empty) list — the counts get written to the cache below, so a
-      // truncated fetch would overwrite good numbers with smaller ones.
-      const pipeline = await fetchGHLPipelineStats(apiKey, client.ghl_location_id!, client.ghl_pipeline_id!, {
+      const [read, pipelines] = await Promise.all([
+        opts.opps ?? readPipelineOpps(apiKey, client.ghl_location_id!, client.ghl_pipeline_id!),
+        fetchLocationPipelines(apiKey, client.ghl_location_id!),
+      ]);
+      // A failed page must throw rather than quietly count a partial (or empty)
+      // list — the counts get written to the cache below, so a truncated read
+      // would overwrite good numbers with smaller ones.
+      if (read.pageFailed) throw new Error(read.error ?? 'GoHighLevel returned an error.');
+      const stages = pipelines.find((p) => p.id === client.ghl_pipeline_id)?.stages ?? [];
+      const pipeline = computeStageBreakdown(read.opps, stages, {
         leads: client.stage_leads ?? undefined,
         contacted: client.stage_contacted ?? undefined,
         unqualified: client.stage_unqualified ?? undefined,
         phone: client.stage_phone ?? undefined,
         inhome: client.stage_inhome ?? undefined,
-      }, { strict: true });
+      });
       leads = pipeline.leads ?? 0;
       inhome = pipeline.inhome ?? 0;
       contacted = pipeline.contacted ?? 0;
