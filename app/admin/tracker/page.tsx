@@ -14,6 +14,7 @@ import CallNotesSection from '@/components/CallNotesSection';
 import MetaHealthView from '@/components/MetaHealthView';
 import LeadTrackerSection from '@/components/leadTracker/LeadTrackerSection';
 import BillingAlerts from '@/components/leadTracker/BillingAlerts';
+import ClientQuickLinks from '@/components/ClientQuickLinks';
 
 // Leaflet needs `window`, so the map is client-only — and only downloaded when
 // someone actually opens the Map tab.
@@ -822,7 +823,7 @@ function InternalView({ clients }: { clients: ClientRow[] }) {
 }
 
 // ── Media Buyer summary (owner view of the Activity Log) ─────────────────────
-interface SummaryRow { clientId: number; clientName: string; health: 'healthy' | 'needs_attention' | 'action_required' | null; lastReview: string | null; lastAction: string | null; }
+interface SummaryRow { clientId: number; clientName: string; adAccountLink: string | null; health: 'healthy' | 'needs_attention' | 'action_required' | null; lastReview: string | null; lastAction: string | null; }
 const HEALTH_DISPLAY: Record<string, { emoji: string; label: string; color: string }> = {
   healthy: { emoji: '🟢', label: 'Healthy', color: 'var(--green)' },
   needs_attention: { emoji: '🟡', label: 'Needs Attention', color: 'var(--yellow)' },
@@ -884,7 +885,10 @@ function MediaBuyerSummary() {
                     background: r.health === 'action_required' ? 'rgba(239,68,68,0.06)' : r.health === 'needs_attention' ? 'rgba(245,158,11,0.06)' : undefined,
                   }}>
                   <td className="px-4 py-3 font-medium">
-                    <Link href={`/admin/activity-log/client/${r.clientId}`} className="hover:underline">{r.clientName}</Link>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <Link href={`/admin/activity-log/client/${r.clientId}`} className="hover:underline">{r.clientName}</Link>
+                      <ClientQuickLinks clientId={r.clientId} clientName={r.clientName} adAccountLink={r.adAccountLink} showDashboard />
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     {h ? <span className="font-semibold" style={{ color: h.color }}>{h.emoji} {h.label}</span> : <span style={{ color: 'var(--text-muted)' }}>— Not Reviewed</span>}

@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Client, Quote, PipelineStats } from '@/types';
 import { calcMetrics } from '@/lib/metrics';
+import { adAccountLink } from '@/lib/adAccountLink';
 import {
   ArrowLeft, RefreshCw, ExternalLink, FileText,
   TrendingUp, Users, PhoneCall, Home, XCircle, DollarSign,
@@ -367,14 +368,9 @@ export default function ClientDashboardPage() {
                 <FileText size={14} /> Contract not uploaded yet
               </div>
             )}
-            {(client as any).ad_account_url ? (
-              <a href={(client as any).ad_account_url} target="_blank" rel="noopener noreferrer"
-                className="btn-ghost text-sm flex items-center gap-2">
-                <ExternalLink size={14} /> View Ad Account
-              </a>
-            ) : client.meta_ad_account_id && (
-              <a href={`https://www.facebook.com/adsmanager/manage/campaigns?act=${client.meta_ad_account_id.replace('act_', '')}`}
-                target="_blank" rel="noopener noreferrer"
+            {/* The saved link if there is one, otherwise Ads Manager for the connected Meta account — same rule the activity log uses */}
+            {adAccountLink(client) && (
+              <a href={adAccountLink(client)!} target="_blank" rel="noopener noreferrer"
                 className="btn-ghost text-sm flex items-center gap-2">
                 <ExternalLink size={14} /> View Ad Account
               </a>

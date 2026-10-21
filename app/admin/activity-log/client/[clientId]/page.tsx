@@ -5,6 +5,8 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { CAMPAIGN_HEALTH_CONFIG, CampaignHealth } from '@/lib/activityLog';
+import { adAccountLink } from '@/lib/adAccountLink';
+import ClientQuickLinks from '@/components/ClientQuickLinks';
 
 interface TimelineEntry {
   id: number;
@@ -31,6 +33,7 @@ export default function ClientTimelinePage() {
   const user = session?.user as any;
 
   const [clientName, setClientName] = useState('');
+  const [adLink, setAdLink] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -47,6 +50,7 @@ export default function ClientTimelinePage() {
     ]).then(([tl, client]) => {
       setTimeline(tl.timeline);
       setClientName(client?.name ?? 'Client');
+      setAdLink(adAccountLink(client));
       setLoading(false);
     });
   }, [status, user, clientId]);
@@ -64,7 +68,10 @@ export default function ClientTimelinePage() {
       </nav>
 
       <div className="max-w-2xl mx-auto px-6 py-8 space-y-4">
-        <h1 className="text-2xl font-bold uppercase">{clientName}</h1>
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-2xl font-bold uppercase">{clientName}</h1>
+          <ClientQuickLinks clientId={Number(clientId)} clientName={clientName} adAccountLink={adLink} showDashboard />
+        </div>
         {timeline.length === 0 && (
           <p className="text-sm" style={{ color: 'var(--text-muted)' }}>No completed Activity Log reviews for this client yet.</p>
         )}

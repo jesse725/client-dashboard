@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireActivityLogAccess } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { adAccountLink } from '@/lib/adAccountLink';
 
 // Full detail: the log itself, every client review on it, each review's 3
 // frozen metric-window snapshots, and its actions — everything the editor/
@@ -14,12 +15,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const log = db.prepare('SELECT * FROM activity_logs WHERE id = ?').get(id);
   if (!log) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const clientRows = db.prepare(
-    'SELECT * FROM activity_log_clients WHERE activity_log_id = ? ORDER BY id'
-  ).all(id) as any[];
+  // The client's own record is joined in only to work out where to send someone who wants
+  // to look at their ad account (a review of a since-deleted client has no record).
+  const clientRows = db.prepare(`
+    SELECT alc.*, c.ad_account_url AS _ad_account_url, c.meta_ad_account_id AS _meta_ad_account_id
+    FROM activity_log_clients alc
+    LEFT JOIN clients c ON c.id = alc.client_id
+    WHERE alc.activity_log_id = ?
+    ORDER BY alc.id
+  `).all(id) as any[];
 
-  const clients = clientRows.map((c) => ({
+  const clients = clientRows.map(({ _ad_account_url, _meta_ad_account_id, ...c }) => ({
     ...c,
+    // Worked out here so only the finished link is sent, not the client fields it is built
+    // from — the media buyer's login can read this route too.
+    ad_account_link: adAccountLink({ ad_account_url: _ad_account_url, meta_ad_account_id: _meta_ad_account_id }),
     snapshots: db.prepare(
       'SELECT * FROM activity_log_metric_snapshots WHERE activity_log_client_id = ? ORDER BY window_days'
     ).all(c.id),

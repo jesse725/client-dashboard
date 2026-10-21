@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { ACTION_TYPES, CAMPAIGN_HEALTH_CONFIG, CampaignHealth } from '@/lib/activityLog';
 import BillingAlerts, { BillingBadge, useBillingAlertMap } from '@/components/leadTracker/BillingAlerts';
+import ClientQuickLinks from '@/components/ClientQuickLinks';
 import type { BillingAlertDto } from '@/lib/leadTracker/types';
 
 interface Snapshot {
@@ -23,6 +24,7 @@ interface ActionRow {
 }
 interface ClientReview {
   id: number; client_id: number | null; client_name: string;
+  ad_account_link: string | null; // where this client's Meta ad account is (null: none on file)
   review_status: 'in_progress' | 'locked' | 'skipped';
   campaign_health: CampaignHealth | null;
   observation: string | null; skip_reason: string | null;
@@ -355,26 +357,34 @@ function ClientCard({ review, expanded, readOnly, isAdmin, billingAlert, onToggl
 
   return (
     <div className="card overflow-hidden">
-      <button onClick={onToggle} className="w-full flex items-center justify-between p-4 hover:bg-[var(--surface-2)] transition-colors">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold">{review.client_name}</span>
-          <BillingBadge alert={billingAlert} />
-          {review.campaign_health && (
-            <span className="text-sm">{CAMPAIGN_HEALTH_CONFIG[review.campaign_health].emoji} {CAMPAIGN_HEALTH_CONFIG[review.campaign_health].label}</span>
-          )}
-          {locked && (
-            <span className="flex items-center gap-1 text-xs font-medium" style={{ color: 'var(--green)' }}>
-              <Check size={12} /> Reviewed &amp; Locked · {fmtTime(review.locked_at)}
-            </span>
-          )}
-          {skipped && (
-            <span className="flex items-center gap-1 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              <SkipForward size={12} /> Skipped — {review.skip_reason}
-            </span>
-          )}
-        </div>
-        {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-      </button>
+      {/* The header opens and closes the card. The quick links sit beside it, not inside the
+          button, so they stay real links: they open in a new tab, and middle-click works. */}
+      <div className="flex items-center hover:bg-[var(--surface-2)] transition-colors">
+        <button onClick={onToggle} aria-expanded={expanded} className="flex-1 min-w-0 text-left p-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="font-semibold">{review.client_name}</span>
+            <BillingBadge alert={billingAlert} />
+            {review.campaign_health && (
+              <span className="text-sm">{CAMPAIGN_HEALTH_CONFIG[review.campaign_health].emoji} {CAMPAIGN_HEALTH_CONFIG[review.campaign_health].label}</span>
+            )}
+            {locked && (
+              <span className="flex items-center gap-1 text-xs font-medium" style={{ color: 'var(--green)' }}>
+                <Check size={12} /> Reviewed &amp; Locked · {fmtTime(review.locked_at)}
+              </span>
+            )}
+            {skipped && (
+              <span className="flex items-center gap-1 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <SkipForward size={12} /> Skipped — {review.skip_reason}
+              </span>
+            )}
+          </div>
+        </button>
+        <ClientQuickLinks clientId={review.client_id} clientName={review.client_name}
+          adAccountLink={review.ad_account_link} showDashboard={isAdmin} />
+        <button onClick={onToggle} aria-expanded={expanded} aria-label={expanded ? 'Collapse' : 'Expand'} className="p-4 shrink-0">
+          {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+      </div>
 
       {expanded && !skipped && (
         <div className="border-t p-5 space-y-5" style={{ borderColor: 'var(--border)' }}>

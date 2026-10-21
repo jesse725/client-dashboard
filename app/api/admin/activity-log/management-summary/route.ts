@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { adAccountLink } from '@/lib/adAccountLink';
 
 // One row per active client: health/date/action from their most recent
 // LOCKED review on a SUBMITTED log (a draft-in-progress doesn't count as
@@ -15,10 +16,11 @@ export async function GET() {
 
   const db = getDb();
   const activeClients = db.prepare(
-    `SELECT id, name FROM clients WHERE onboard_status = 'active' AND client_status != 'Churned' ORDER BY name`
-  ).all() as { id: number; name: string }[];
+    `SELECT id, name, ad_account_url, meta_ad_account_id FROM clients WHERE onboard_status = 'active' AND client_status != 'Churned' ORDER BY name`
+  ).all() as { id: number; name: string; ad_account_url: string | null; meta_ad_account_id: string | null }[];
 
   const rows = activeClients.map((c) => {
+    const link = adAccountLink(c);
     const latest = db.prepare(`
       SELECT alc.id, alc.campaign_health, alc.locked_at, al.log_date, al.submitted_at
       FROM activity_log_clients alc
@@ -29,7 +31,7 @@ export async function GET() {
     `).get(c.id) as any;
 
     if (!latest) {
-      return { clientId: c.id, clientName: c.name, health: null, lastReview: null, lastAction: null };
+      return { clientId: c.id, clientName: c.name, adAccountLink: link, health: null, lastReview: null, lastAction: null };
     }
 
     const lastAction = db.prepare(
@@ -37,7 +39,7 @@ export async function GET() {
     ).get(latest.id) as any;
 
     return {
-      clientId: c.id, clientName: c.name,
+      clientId: c.id, clientName: c.name, adAccountLink: link,
       health: latest.campaign_health,
       lastReview: latest.log_date,
       lastAction: lastAction?.action_type ?? null,
