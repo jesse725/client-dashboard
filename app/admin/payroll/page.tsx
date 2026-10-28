@@ -1,11 +1,11 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft, Users, Plus, ChevronDown, ChevronRight, CheckCircle2, Clock,
-  Trash2, FileText, Landmark, UserCog, LogIn, Timer, Rocket, RotateCcw, BookUser, Receipt,
+  Trash2, FileText, Landmark, UserCog, LogIn, Timer, Rocket, RotateCcw, BookUser, Receipt, UserX,
 } from 'lucide-react';
 import { PAYMENT_METHODS } from '@/lib/payroll-constants';
 
@@ -18,6 +18,48 @@ function fmt$(n: number) {
 }
 function fmtDate(d: string) {
   return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+function fmtMonth(d: string) {
+  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+// Enter saves a number or text box the same way clicking out of it does.
+function commitOnEnter(e: React.KeyboardEvent<HTMLInputElement>) {
+  if (e.key === 'Enter') e.currentTarget.blur();
+}
+
+// A date box that saves when a date is PICKED. It used to save only on blur, so picking a date in
+// the calendar and moving on (or just closing the page) never saved it — the launch date that
+// starts a client's pay was silently never set. A picked date saves after a short pause (so
+// typing a date doesn't save half-typed ones), leaving the box saves at once, and an emptied box
+// only counts as "cleared" when it is left, never mid-edit.
+function DateField({ value, onCommit, title }: { value: string | null; onCommit: (v: string | null) => void; title?: string }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const commit = (v: string) => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (v !== (value ?? '')) onCommit(v || null);
+  };
+  return (
+    <input
+      type="date" className="input text-xs" defaultValue={value ?? ''} key={value ?? 'empty-date'} title={title}
+      onChange={e => {
+        const v = e.target.value;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = v ? setTimeout(() => commit(v), 900) : null;
+      }}
+      onBlur={e => commit(e.target.value)}
+    />
+  );
+}
+
+function todayLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+// What the server said went wrong, in its own words (it says things like "already marked paid").
+async function failureMessage(res: Response): Promise<string> {
+  const d = await res.json().catch(() => null);
+  return d?.error ?? `That didn't save (error ${res.status}).`;
 }
 
 // Live-ish countdown to the next payout date — recomputes every minute, no
@@ -63,8 +105,12 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
   const [bonusDesc, setBonusDesc] = useState('');
   const [bonusAmount, setBonusAmount] = useState('');
   const [showRecordPayment, setShowRecordPayment] = useState(false);
+  // Why the last change to this payout (or this employee's details) didn't go through.
+  const [problem, setProblem] = useState<string | null>(null);
 
   const cp = employee.currentPeriod;
+  // A payout that has been paid is a record of money that moved; it opens up again with "Undo".
+  const editable = cp?.status === 'pending';
 
   const loadDetail = useCallback(() => {
     setLoadingDetail(true);
@@ -95,31 +141,44 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
   };
 
   const saveEdit = async () => {
-    await fetch(`/api/admin/payroll/employees/${employee.id}`, {
+    setProblem(null);
+    const res = await fetch(`/api/admin/payroll/employees/${employee.id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...form, linkedUserId: form.linkedUserId ? Number(form.linkedUserId) : null }),
     });
+    // It used to close the form whatever happened, so a save that was refused (a duplicate
+    // email, say) looked exactly like one that worked.
+    if (!res.ok) { setProblem(await failureMessage(res)); return; }
     setEditing(false);
     loadDetail();
     onChange();
   };
 
+  // Every change to the payout goes through here so a refusal is shown, not swallowed.
+  const changePayout = async (url: string, init: RequestInit): Promise<boolean> => {
+    setProblem(null);
+    const res = await fetch(url, init);
+    if (!res.ok) setProblem(await failureMessage(res));
+    loadDetail();
+    onChange();
+    return res.ok;
+  };
+  const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
   const addBonus = async () => {
     if (!cp || !bonusDesc || !bonusAmount) return;
-    await fetch(`/api/admin/payroll/periods/${cp.id}/bonus`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ description: bonusDesc, amount: Number(bonusAmount) }),
-    });
-    setBonusDesc(''); setBonusAmount('');
-    loadDetail();
-    onChange();
+    const ok = await changePayout(`/api/admin/payroll/periods/${cp.id}/bonus`, json('POST', { description: bonusDesc, amount: Number(bonusAmount) }));
+    if (ok) { setBonusDesc(''); setBonusAmount(''); }
   };
 
-  const removeBonus = async (periodId: number, bonusId: number) => {
-    await fetch(`/api/admin/payroll/periods/${periodId}/bonus?bonusId=${bonusId}`, { method: 'DELETE' });
-    loadDetail();
-    onChange();
-  };
+  const removeBonus = (periodId: number, bonusId: number) =>
+    changePayout(`/api/admin/payroll/periods/${periodId}/bonus?bonusId=${bonusId}`, { method: 'DELETE' });
+  const restoreBonus = (periodId: number, bonusId: number) =>
+    changePayout(`/api/admin/payroll/periods/${periodId}/bonus?bonusId=${bonusId}`, json('PATCH', { restore: true }));
+  const editBonus = (periodId: number, bonusId: number, patch: { amount?: number; description?: string }) =>
+    changePayout(`/api/admin/payroll/periods/${periodId}/bonus?bonusId=${bonusId}`, json('PATCH', patch));
+  const setBase = (periodId: number, baseAmount: number) =>
+    changePayout(`/api/admin/payroll/periods/${periodId}`, json('PATCH', { baseAmount }));
 
   // "Variable Pay" is a bonus item like any other, just with a reserved
   // description so this one field can quick-edit it directly (update/create/
@@ -128,19 +187,12 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
   const setVariablePay = async (amount: number) => {
     if (!cp) return;
     if (amount <= 0) {
-      if (variablePayItem) await fetch(`/api/admin/payroll/periods/${cp.id}/bonus?bonusId=${variablePayItem.id}`, { method: 'DELETE' });
+      if (variablePayItem) await removeBonus(cp.id, variablePayItem.id);
     } else if (variablePayItem) {
-      await fetch(`/api/admin/payroll/periods/${cp.id}/bonus?bonusId=${variablePayItem.id}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount }),
-      });
+      await editBonus(cp.id, variablePayItem.id, { amount });
     } else {
-      await fetch(`/api/admin/payroll/periods/${cp.id}/bonus`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description: 'Variable Pay', amount }),
-      });
+      await changePayout(`/api/admin/payroll/periods/${cp.id}/bonus`, json('POST', { description: 'Variable Pay', amount }));
     }
-    loadDetail();
-    onChange();
   };
 
   const undoPaid = async (periodId: number) => {
@@ -214,8 +266,9 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
               <Field label="Employment Agreement URL"><input className="input text-sm w-full" placeholder="Link to signed agreement (Drive, Dropbox, etc.)" value={form.agreementUrl} onChange={e => setForm({ ...form, agreementUrl: e.target.value })} /></Field>
               <Field label="Responsibilities"><textarea className="input text-sm w-full" rows={2} placeholder="What this person actually does…" value={form.responsibilities} onChange={e => setForm({ ...form, responsibilities: e.target.value })} /></Field>
               <Field label="Notes"><textarea className="input text-sm w-full" rows={2} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></Field>
+              {problem && <p className="text-xs p-2 rounded-lg" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>{problem}</p>}
               <div className="flex justify-end gap-2">
-                <button onClick={() => setEditing(false)} className="btn-ghost text-sm">Cancel</button>
+                <button onClick={() => { setEditing(false); setProblem(null); }} className="btn-ghost text-sm">Cancel</button>
                 <button onClick={saveEdit} className="btn-primary text-sm">Save</button>
               </div>
             </div>
@@ -274,43 +327,83 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
                     </p>
                     <StatusPill status={cp.status} />
                   </div>
-                  <div className="flex items-center justify-between text-sm mb-2">
+                  {problem && <p className="text-xs p-2 rounded-lg mb-2" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>{problem}</p>}
+                  {!editable && (
+                    <p className="text-xs mb-2" style={{ color: 'var(--text-muted)' }}>This payout is marked paid, so it can’t be changed. Use “Undo — Mark as Pending” below to open it again.</p>
+                  )}
+                  <div className="flex items-center justify-between text-sm mb-2 gap-2">
                     <span style={{ color: 'var(--text-muted)' }}>Base</span>
-                    <span className="font-medium">{fmt$(cp.base_amount)}</span>
+                    {editable ? (
+                      <input
+                        type="number" step="0.01" className="input text-sm text-right" style={{ width: 96 }}
+                        defaultValue={cp.base_amount} key={`base-${cp.id}-${cp.base_amount}`} onKeyDown={commitOnEnter}
+                        title="This payout's base. Changing it here does not change their usual rate."
+                        onBlur={e => {
+                          const v = Number(e.target.value);
+                          if (e.target.value !== '' && v !== cp.base_amount) setBase(cp.id, v);
+                        }}
+                      />
+                    ) : (
+                      <span className="font-medium">{fmt$(cp.base_amount)}</span>
+                    )}
                   </div>
                   <div className="flex items-center justify-between text-sm mb-2 gap-2">
                     <span style={{ color: 'var(--text-muted)' }}>Variable Pay</span>
                     <input
                       type="number" placeholder="0" defaultValue={variablePayItem?.amount || ''} key={variablePayItem?.amount ?? 'empty'}
+                      disabled={!editable} onKeyDown={commitOnEnter}
                       onBlur={e => {
                         const v = Number(e.target.value) || 0;
                         if (v !== (variablePayItem?.amount ?? 0)) setVariablePay(v);
                       }}
-                      className="input text-sm w-24 text-right"
+                      className="input text-sm text-right" style={{ width: 96 }}
                     />
                   </div>
                   {cp.bonusItems.filter((b: any) => b.description !== 'Variable Pay').map((b: any) => (
-                    <div key={b.id} className="flex items-center justify-between text-sm mb-2 gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate">{b.description}</p>
-                        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>by {b.added_by} · {fmtDate(b.added_at.slice(0, 10))}</p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-medium" style={{ color: 'var(--green)' }}>+{fmt$(b.amount)}</span>
-                        <button onClick={() => removeBonus(cp.id, b.id)} className="opacity-50 hover:opacity-100"><Trash2 size={12} /></button>
-                      </div>
-                    </div>
+                    <PayoutLine
+                      key={b.id} item={b} editable={editable}
+                      onAmount={v => editBonus(cp.id, b.id, { amount: v })}
+                      onDescription={v => editBonus(cp.id, b.id, { description: v })}
+                      onRemove={() => removeBonus(cp.id, b.id)}
+                    />
                   ))}
                   <div className="flex items-center justify-between text-sm font-bold pt-2" style={{ borderTop: '1px solid var(--border)' }}>
                     <span>Total</span>
                     <span>{fmt$(cp.totalAmount)}</span>
                   </div>
 
-                  <div className="flex items-center gap-2 mt-3">
-                    <input placeholder="Other bonus description" value={bonusDesc} onChange={e => setBonusDesc(e.target.value)} className="input text-sm flex-1 min-w-0" />
-                    <input type="number" placeholder="$" value={bonusAmount} onChange={e => setBonusAmount(e.target.value)} className="input text-sm w-20" />
-                    <button onClick={addBonus} className="btn-ghost text-xs px-3 shrink-0"><Plus size={13} /></button>
-                  </div>
+                  {cp.voidedItems?.length > 0 && (
+                    <div className="mt-3 pt-2" style={{ borderTop: '1px dashed var(--border)' }}>
+                      <p className="text-xs font-semibold uppercase tracking-wide mb-1.5" style={{ color: 'var(--text-muted)' }}>Removed from this payout</p>
+                      {cp.voidedItems.map((b: PayoutItem) => (
+                        <div key={b.id} className="flex items-center justify-between text-xs mb-1.5 gap-2" style={{ color: 'var(--text-muted)' }}>
+                          <div className="min-w-0">
+                            <p className="truncate line-through" title={b.description}>{b.description}</p>
+                            <p>
+                              {b.voided_by === 'system (client churned)' ? 'taken off automatically: the client churned' : `removed by ${b.voided_by}`}
+                              {b.voided_at && ` · ${fmtDate(b.voided_at.slice(0, 10))}`}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="line-through">{fmt$(b.amount)}</span>
+                            {editable && (
+                              <button onClick={() => restoreBonus(cp.id, b.id)} title="Put this line back on the payout" className="opacity-70 hover:opacity-100 flex items-center gap-1">
+                                <RotateCcw size={11} /> Restore
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {editable && (
+                    <div className="flex items-center gap-2 mt-3">
+                      <input placeholder="Other bonus description" value={bonusDesc} onChange={e => setBonusDesc(e.target.value)} className="input text-sm flex-1 min-w-0" />
+                      <input type="number" placeholder="$" value={bonusAmount} onChange={e => setBonusAmount(e.target.value)} className="input text-sm" style={{ width: 84 }} />
+                      <button onClick={addBonus} className="btn-ghost text-xs px-3 shrink-0"><Plus size={13} /></button>
+                    </div>
+                  )}
 
                   {cp.status === 'paid' && cp.paymentRecords?.[0] && (
                     <div className="text-xs p-2.5 rounded-lg mt-3 space-y-0.5" style={{ background: 'rgba(34,197,94,0.08)', color: 'var(--text-muted)' }}>
@@ -381,6 +474,60 @@ function EmployeeCard({ employee, assignableOptions, adminUsers, onChange }: { e
   );
 }
 
+interface PayoutItem {
+  id: number; description: string; amount: number;
+  added_by: string | null; added_at: string; edited_by?: string | null;
+  voided_by?: string | null; voided_at?: string | null;
+}
+
+// ── One line of a payout ─────────────────────────────────────────────────────
+// While the payout is pending every line can be changed in place: its amount, and (for a
+// line somebody typed) its wording. An automatic line — the client-management fees — keeps
+// its wording, because that wording is how the system recognises it. Removing a line only
+// marks it removed (it can be restored under the payout), so removing an automatic one
+// actually sticks instead of reappearing on the next page load.
+function PayoutLine({ item, editable, onAmount, onDescription, onRemove }: {
+  item: PayoutItem; editable: boolean;
+  onAmount: (v: number) => void; onDescription: (v: string) => void; onRemove: () => void;
+}) {
+  const automatic = item.added_by === 'system';
+  return (
+    <div className="flex items-center justify-between text-sm mb-2 gap-2">
+      <div className="min-w-0 flex-1">
+        {editable && !automatic ? (
+          <input
+            className="input text-sm w-full" defaultValue={item.description} key={item.description} onKeyDown={commitOnEnter}
+            onBlur={e => { const v = e.target.value.trim(); if (v && v !== item.description) onDescription(v); }}
+          />
+        ) : (
+          <p className="truncate" title={item.description}>{item.description}</p>
+        )}
+        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          {automatic ? 'added automatically' : `by ${item.added_by}`} · {fmtDate(item.added_at.slice(0, 10))}
+          {item.edited_by && ` · changed by ${item.edited_by}`}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {editable ? (
+          <input
+            type="number" step="0.01" className="input text-sm text-right" style={{ width: 84 }}
+            defaultValue={item.amount} key={`${item.id}-${item.amount}`} onKeyDown={commitOnEnter}
+            onBlur={e => {
+              const v = Number(e.target.value);
+              if (e.target.value !== '' && v !== item.amount) onAmount(v);
+            }}
+          />
+        ) : (
+          <span className="font-medium" style={{ color: 'var(--green)' }}>+{fmt$(item.amount)}</span>
+        )}
+        {editable && (
+          <button onClick={onRemove} title="Remove from this payout" className="opacity-50 hover:opacity-100"><Trash2 size={12} /></button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Actual Payments ──────────────────────────────────────────────────────────
 // Every period above (Current Period, History) shows CALCULATED totals,
 // including periods still pending — useful for "what's owed," but not the
@@ -442,6 +589,7 @@ function ClientManagementSection({ employee, tracking, onChange }: {
   const [selectedClientId, setSelectedClientId] = useState('');
   const [addAmount, setAddAmount] = useState('');
   const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   const openAdd = () => {
     setShowAdd(true);
@@ -452,35 +600,47 @@ function ClientManagementSection({ employee, tracking, onChange }: {
   };
 
   const trackedClientIds = new Set(tracking.map(t => t.clientId));
-  const availableClients = clients.filter(c => !trackedClientIds.has(c.id));
+  // Clients that are still with us first; ones that have churned last and labelled, so a
+  // churned client isn't added to a payout by mistake.
+  const availableClients = clients
+    .filter(c => !trackedClientIds.has(c.id))
+    .sort((a, b) => Number(a.client_status === 'Churned') - Number(b.client_status === 'Churned') || String(a.name).localeCompare(String(b.name)));
 
   const addClient = async () => {
     if (!selectedClientId) return;
     setSaving(true);
-    await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking`, {
+    setProblem(null);
+    const res = await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clientId: Number(selectedClientId), ...(addAmount ? { bonusOverride: Number(addAmount) } : {}) }),
     });
+    setSaving(false);
+    if (!res.ok) { setProblem(await failureMessage(res)); return; }
     setSelectedClientId('');
     setAddAmount('');
     setShowAdd(false);
-    setSaving(false);
     onChange();
   };
 
   const updateTracking = async (trackingId: number, updates: any) => {
-    await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking?trackingId=${trackingId}`, {
+    setProblem(null);
+    const res = await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking?trackingId=${trackingId}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates),
     });
+    if (!res.ok) setProblem(await failureMessage(res));
     onChange();
   };
 
   const removeTracking = async (trackingId: number) => {
-    await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking?trackingId=${trackingId}`, { method: 'DELETE' });
+    setProblem(null);
+    const res = await fetch(`/api/admin/payroll/employees/${employeeId}/client-tracking?trackingId=${trackingId}`, { method: 'DELETE' });
+    if (!res.ok) setProblem(await failureMessage(res));
     onChange();
   };
 
   const total = tracking.reduce((s, t) => s + t.totalEarned, 0);
+  const churnedCount = isCsmMode ? tracking.filter(t => t.churned).length : 0;
+  const ordered = [...tracking].sort((a, b) => Number(!!a.churned) - Number(!!b.churned));
   const title = isCsmMode ? 'Client Management' : 'Accounts';
   const addLabel = isCsmMode ? 'Add Client' : 'Add Account';
   const emptyLabel = isCsmMode
@@ -491,11 +651,20 @@ function ClientManagementSection({ employee, tracking, onChange }: {
   return (
     <div className="card-2 overflow-hidden">
       <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border)' }}>
-        <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-          <Rocket size={12} /> {title}
-        </p>
-        <button onClick={openAdd} className="btn-ghost text-xs flex items-center gap-1"><Plus size={12} /> {addLabel}</button>
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+            <Rocket size={12} /> {title}
+          </p>
+          {isCsmMode && tracking.length > 0 && (
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              {tracking.length - churnedCount} active{churnedCount > 0 && <> · <span style={{ color: 'var(--red)' }}>{churnedCount} churned</span> (no monthly fee from the month they churned)</>}
+            </p>
+          )}
+        </div>
+        <button onClick={openAdd} className="btn-ghost text-xs flex items-center gap-1 shrink-0"><Plus size={12} /> {addLabel}</button>
       </div>
+
+      {problem && <p className="px-4 py-2 text-xs" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--red)' }}>{problem}</p>}
 
       {showAdd && (
         <div className="px-4 py-3 flex items-center gap-2" style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface-2)' }}>
@@ -505,7 +674,7 @@ function ClientManagementSection({ employee, tracking, onChange }: {
             <>
               <select className="input text-sm flex-1 min-w-0" value={selectedClientId} onChange={e => setSelectedClientId(e.target.value)}>
                 <option value="">Select client…</option>
-                {availableClients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {availableClients.map(c => <option key={c.id} value={c.id}>{String(c.name).trim()}{c.client_status === 'Churned' ? ' — churned' : ''}</option>)}
               </select>
               {!isCsmMode && (
                 // Flat-fee mode fires the moment a client is added, so the
@@ -528,7 +697,7 @@ function ClientManagementSection({ employee, tracking, onChange }: {
         <p className="px-4 py-4 text-xs" style={{ color: 'var(--text-muted)' }}>{emptyLabel}</p>
       ) : (
         <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {tracking.map(t => (
+          {ordered.map(t => (
             isCsmMode ? (
               <ClientTrackingRow
                 key={t.id} tracking={t}
@@ -569,7 +738,7 @@ function OverrideAmountInput({ label, effective, override, onSave, onRevert }: {
       <div className="flex items-center gap-1">
         <input
           type="number" className="input text-xs w-20" defaultValue={effective}
-          key={effective}
+          key={effective} onKeyDown={commitOnEnter}
           onBlur={e => {
             const v = Number(e.target.value);
             if (v === effective) return;
@@ -608,10 +777,21 @@ function SimpleAccountRow({ tracking, onUpdate, onRemove }: {
 function ClientTrackingRow({ tracking, onUpdate, onRemove }: {
   tracking: any; onUpdate: (updates: any) => void; onRemove: () => void;
 }) {
+  // No monthly fee is paid for the month a client churned in, or after it.
+  const churnMonth = tracking.churned ? fmtMonth(tracking.churnedAt ?? todayLocal()) : null;
   return (
-    <div className="px-4 py-3 text-sm">
+    <div className="px-4 py-3 text-sm" style={{ opacity: tracking.churned ? 0.8 : 1 }}>
       <div className="flex items-center justify-between mb-2 gap-2">
-        <span className="font-medium truncate">{tracking.clientName}</span>
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <span className="font-medium truncate">{tracking.clientName.trim()}</span>
+          {tracking.churned && (
+            <span className="text-xs px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0"
+              style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--red)' }}
+              title={tracking.churnSource === 'client' ? 'From Client Success' : 'Date set here'}>
+              <UserX size={11} /> Churned{tracking.churnedAt ? ` · ${fmtDate(tracking.churnedAt)}` : ''}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="font-semibold" style={{ color: 'var(--green)' }}>{fmt$(tracking.totalEarned)}</span>
           <button onClick={onRemove} className="opacity-50 hover:opacity-100"><Trash2 size={12} /></button>
@@ -620,11 +800,7 @@ function ClientTrackingRow({ tracking, onUpdate, onRemove }: {
       <div className="flex items-end gap-3 mb-2 flex-wrap">
         <div className="shrink-0">
           <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Launch date</label>
-          <input
-            type="date" className="input text-xs" defaultValue={tracking.launchedAt ?? ''}
-            key={tracking.launchedAt ?? 'empty-launched'}
-            onBlur={e => { if (e.target.value !== (tracking.launchedAt ?? '')) onUpdate({ launchedAt: e.target.value || null }); }}
-          />
+          <DateField value={tracking.launchedAt} onCommit={v => onUpdate({ launchedAt: v })} />
         </div>
         <OverrideAmountInput
           label="Bonus ($)" effective={tracking.effectiveBonus} override={tracking.bonusOverride}
@@ -634,16 +810,35 @@ function ClientTrackingRow({ tracking, onUpdate, onRemove }: {
           label="Monthly fee ($)" effective={tracking.effectiveFee} override={tracking.feeOverride}
           onSave={v => onUpdate({ feeOverride: v })} onRevert={() => onUpdate({ feeOverride: null })}
         />
+        <div className="shrink-0">
+          <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Churn date</label>
+          <DateField
+            value={tracking.manualChurnedAt} onCommit={v => onUpdate({ churnedAt: v })}
+            title="Leave blank to follow the client's status in Client Success. Set the date they churned to stop paying a monthly fee from that month on."
+          />
+        </div>
         <label className="flex items-center gap-1.5 cursor-pointer text-xs pb-2" style={{ color: 'var(--text-muted)' }}>
           <input type="checkbox" checked={tracking.active} onChange={e => onUpdate({ active: e.target.checked })} />
           Actively managing
         </label>
       </div>
+      {tracking.churned && (
+        <p className="text-xs mb-1" style={{ color: 'var(--red)' }}>
+          {tracking.churnedAt ? `Churned ${fmtDate(tracking.churnedAt)}` : 'Churned (no date on file)'}
+          {` · no monthly fee from ${churnMonth} on`}
+          {tracking.churnSource === 'client' ? ' · from Client Success' : ''}
+        </p>
+      )}
+      {tracking.manualChurnedAt && tracking.clientStatus === 'Churned' && tracking.clientChurnedAt && tracking.clientChurnedAt !== tracking.manualChurnedAt && (
+        <p className="text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Client Success has them churned on {fmtDate(tracking.clientChurnedAt)}; the date set here is used instead.</p>
+      )}
       <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
         {tracking.launchedAt
           ? tracking.onboardLaunchBonusEarned
             ? `✓ Onboard + launch bonus paid${tracking.managementPaymentsCharged > 0 ? ` · ${tracking.managementPaymentsCharged} monthly fee${tracking.managementPaymentsCharged > 1 ? 's' : ''} so far` : ''}`
-            : 'Bonus queued for the next paycheck'
+            : tracking.onboardLaunchBonusRemoved
+              ? 'Onboard + launch bonus was removed from a payout'
+              : 'Bonus queued for the next paycheck'
           : 'Set the launch date to start the $100 bonus + monthly fee'}
         {tracking.launchedAt && tracking.active && tracking.nextPaymentDate &&
           ` · next fee ${fmtDate(tracking.nextPaymentDate)}`}

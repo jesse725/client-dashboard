@@ -20,7 +20,7 @@ export async function GET() {
     // No-op for employees with no tracked clients — cheap to call for everyone.
     syncClientManagementPay(e.id);
     const periodId = ensureCurrentPeriod(e.id);
-    return { ...e, currentPeriod: getPeriodWithTotal(periodId), clientTracking: getClientManagementSummary(e.id) };
+    return { ...e, currentPeriod: getPeriodWithTotal(periodId, { includeVoided: true }), clientTracking: getClientManagementSummary(e.id) };
   });
 
   // Same payout schedule for everyone, so one date covers the whole roster.

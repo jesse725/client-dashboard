@@ -95,6 +95,7 @@ export interface EmployeeClientTracking {
   active: number; // 0/1 — still being managed; gates further monthly-fee accrual, not past fees already paid
   bonus_override: number | null; // NULL = use the employee's flat rate for this client's one-time amount
   fee_override: number | null; // NULL = use the employee's flat rate for this client's recurring monthly fee
+  churned_at: string | null; // YYYY-MM-DD — when this client churned, for pay purposes; NULL = follow Client Success's own status
   created_at: string;
 }
 
@@ -105,6 +106,10 @@ export interface PayPeriodBonus {
   amount: number;
   added_by: string | null;
   added_at: string;
+  voided_at: string | null; // set when the line was removed: it stays on file but counts for nothing
+  voided_by: string | null;
+  edited_by: string | null; // who last changed this line's amount/description (added_by stays who created it)
+  edited_at: string | null;
 }
 
 // One row per actual payment made — kept even if the period is later
@@ -134,7 +139,8 @@ export interface PayPeriod {
 }
 
 export interface PayPeriodWithTotal extends PayPeriod {
-  bonusItems: PayPeriodBonus[];
+  bonusItems: PayPeriodBonus[]; // live lines only — removed ones are left out here and in the total
+  voidedItems?: PayPeriodBonus[]; // removed lines; only filled in for the admin views, never the employee's own
   paymentRecords: PaymentRecord[];
   totalAmount: number; // base_amount + sum(bonusItems) — always computed, never stored
 }

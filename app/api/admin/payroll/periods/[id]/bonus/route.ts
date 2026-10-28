@@ -1,11 +1,26 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions, requireFinancialAccess } from '@/lib/auth';
-import { getDb } from '@/lib/db';
-import { getPeriodWithTotal } from '@/lib/payroll';
+import {
+  PayrollEditError, addBonusLine, getPeriodWithTotal, removeBonusLine, restoreBonusLine, updateBonusLine,
+} from '@/lib/payroll';
 
-// Logs a bonus against a pay period — addedBy/addedAt form the audit trail
-// the admin can see on each period (who logged what, and when).
+// A payout's extra lines — bonuses, the automatic client-management fees, anything else.
+// Every change is recorded against the signed-in admin (added_by / edited_by / voided_by)
+// and only works while the payout is still pending; see the helpers in lib/payroll.ts.
+
+async function actor(): Promise<string> {
+  const session = await getServerSession(authOptions);
+  return (session?.user as any)?.email ?? 'unknown';
+}
+
+const period = (id: string) => NextResponse.json({ period: getPeriodWithTotal(Number(id), { includeVoided: true }) });
+
+function failure(e: unknown) {
+  if (e instanceof PayrollEditError) return NextResponse.json({ error: e.message }, { status: e.status });
+  throw e;
+}
+
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireFinancialAccess();
   if (!auth.ok) return auth.response;
@@ -15,24 +30,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!description || amount == null) {
     return NextResponse.json({ error: 'description and amount are required' }, { status: 400 });
   }
-
-  const session = await getServerSession(authOptions);
-  const addedBy = (session?.user as any)?.email ?? 'unknown';
-
-  const db = getDb();
-  const period = db.prepare('SELECT id FROM pay_periods WHERE id = ?').get(id);
-  if (!period) return NextResponse.json({ error: 'Pay period not found' }, { status: 404 });
-
-  db.prepare(
-    'INSERT INTO pay_period_bonuses (pay_period_id, description, amount, added_by) VALUES (?, ?, ?, ?)'
-  ).run(id, description, Number(amount), addedBy);
-
-  return NextResponse.json({ period: getPeriodWithTotal(Number(id)) });
+  try {
+    addBonusLine(Number(id), description, amount, await actor());
+  } catch (e) {
+    return failure(e);
+  }
+  return period(id);
 }
 
-// Updates an existing bonus item's amount in place — used by the "Variable
-// Pay" quick-edit field so re-setting it updates the one line item instead
-// of piling up duplicates. Refreshes added_by/added_at to reflect the edit.
+// Change a line's amount (and, for a line somebody typed, its wording) in place — the
+// "Variable Pay" quick-edit and the editable lines on the payout both use this — or, with
+// { restore: true }, bring back a line that was removed.
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireFinancialAccess();
   if (!auth.ok) return auth.response;
@@ -42,20 +50,18 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!bonusId) return NextResponse.json({ error: 'bonusId query param required' }, { status: 400 });
 
   const { id } = await params;
-  const { amount } = await req.json();
-  if (amount == null) return NextResponse.json({ error: 'amount is required' }, { status: 400 });
-
-  const session = await getServerSession(authOptions);
-  const addedBy = (session?.user as any)?.email ?? 'unknown';
-
-  const db = getDb();
-  db.prepare(
-    "UPDATE pay_period_bonuses SET amount = ?, added_by = ?, added_at = datetime('now') WHERE id = ? AND pay_period_id = ?"
-  ).run(Number(amount), addedBy, bonusId, id);
-
-  return NextResponse.json({ period: getPeriodWithTotal(Number(id)) });
+  const body = await req.json();
+  try {
+    if (body.restore) restoreBonusLine(Number(id), Number(bonusId), await actor());
+    else updateBonusLine(Number(id), Number(bonusId), { amount: body.amount, description: body.description }, await actor());
+  } catch (e) {
+    return failure(e);
+  }
+  return period(id);
 }
 
+// Removes a line from the payout. It is marked removed, not erased — an automatic line
+// that was simply deleted would be recreated on the next page load — and can be restored.
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireFinancialAccess();
   if (!auth.ok) return auth.response;
@@ -65,7 +71,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   if (!bonusId) return NextResponse.json({ error: 'bonusId query param required' }, { status: 400 });
 
   const { id } = await params;
-  const db = getDb();
-  db.prepare('DELETE FROM pay_period_bonuses WHERE id = ? AND pay_period_id = ?').run(bonusId, id);
-  return NextResponse.json({ period: getPeriodWithTotal(Number(id)) });
+  try {
+    removeBonusLine(Number(id), Number(bonusId), await actor());
+  } catch (e) {
+    return failure(e);
+  }
+  return period(id);
 }

@@ -5,6 +5,13 @@ import {
   syncClientManagementPay, getClientManagementSummary,
 } from '@/lib/clientManagement';
 
+// YYYY-MM-DD that is also a real day (2026-13-45 has the shape but is not a date).
+function isRealDate(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const d = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text;
+}
+
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireFinancialAccess();
   if (!auth.ok) return auth.response;
@@ -55,15 +62,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   // passing an unconditional `active: cond ? x : undefined` here would
   // silently reset active to false on every launch-date-only edit. Omit the
   // key entirely instead of passing it as undefined.
-  const updates: { launchedAt?: string | null; active?: boolean; bonusOverride?: number | null; feeOverride?: number | null } = {};
+  const updates: { launchedAt?: string | null; active?: boolean; bonusOverride?: number | null; feeOverride?: number | null; churnedAt?: string | null } = {};
   if ('launchedAt' in body) updates.launchedAt = body.launchedAt;
+  // A date (YYYY-MM-DD) or null/'' to clear it and follow Client Success's own status again.
+  if ('churnedAt' in body) {
+    if (body.churnedAt && !isRealDate(String(body.churnedAt))) {
+      return NextResponse.json({ error: 'churnedAt must be a date like 2026-10-14' }, { status: 400 });
+    }
+    updates.churnedAt = body.churnedAt || null;
+  }
   if ('active' in body) updates.active = !!body.active;
   if ('bonusOverride' in body) updates.bonusOverride = body.bonusOverride === null ? null : Number(body.bonusOverride);
   if ('feeOverride' in body) updates.feeOverride = body.feeOverride === null ? null : Number(body.feeOverride);
   updateClientTracking(Number(trackingId), updates);
 
-  // Setting a date or re-activating may just now satisfy a bonus/fee
-  // condition — sync immediately so the new amount shows up right away.
+  // Setting a date or re-activating may just now satisfy a bonus/fee condition (and a
+  // churn date takes the unpaid fee for that month off the payout) — sync immediately so
+  // the new amount shows up right away.
   syncClientManagementPay(Number(id));
   return NextResponse.json({ tracking: getClientManagementSummary(Number(id)) });
 }

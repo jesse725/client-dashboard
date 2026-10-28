@@ -714,6 +714,24 @@ function initSchema(db: Database.Database) {
   const trackingCols = (db.prepare("PRAGMA table_info(employee_client_tracking)").all() as any[]).map((c: any) => c.name);
   if (!trackingCols.includes('bonus_override')) db.exec('ALTER TABLE employee_client_tracking ADD COLUMN bonus_override REAL');
   if (!trackingCols.includes('fee_override')) db.exec('ALTER TABLE employee_client_tracking ADD COLUMN fee_override REAL');
+  // The date this client churned, for pay purposes (YYYY-MM-DD). Blank = follow the
+  // client's own status in Client Success (clients.churned_at); a date here overrides
+  // that. From the month of this date on, no monthly management fee is paid for the
+  // client — see lib/clientManagement.ts.
+  if (!trackingCols.includes('churned_at')) db.exec('ALTER TABLE employee_client_tracking ADD COLUMN churned_at TEXT');
+
+  // A payout line that is removed is only MARKED removed, never deleted, when the
+  // system wrote it: syncClientManagementPay recreates any fee that is missing, so a
+  // plainly deleted automatic line came straight back on the next page load — which
+  // is why removing one "didn't stick". The row stays (so the sync still sees it and
+  // leaves it alone), is left out of every total, and can be restored.
+  const bonusCols = (db.prepare("PRAGMA table_info(pay_period_bonuses)").all() as { name: string }[]).map((c) => c.name);
+  if (!bonusCols.includes('voided_at')) db.exec('ALTER TABLE pay_period_bonuses ADD COLUMN voided_at TEXT');
+  if (!bonusCols.includes('voided_by')) db.exec('ALTER TABLE pay_period_bonuses ADD COLUMN voided_by TEXT');
+  // Editing a line's amount no longer overwrites who ADDED it (added_by = 'system' is how
+  // an automatic line is told apart from a hand-typed one); the edit is recorded here.
+  if (!bonusCols.includes('edited_by')) db.exec('ALTER TABLE pay_period_bonuses ADD COLUMN edited_by TEXT');
+  if (!bonusCols.includes('edited_at')) db.exec('ALTER TABLE pay_period_bonuses ADD COLUMN edited_at TEXT');
 
   // One-time correction: an earlier migration defaulted the two columns
   // above to Mo's own 100/150 for every existing row, not just his. Zero it

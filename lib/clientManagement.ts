@@ -3,16 +3,20 @@ import { getPeriodForDate, ensurePeriod, getEmployeeById, type PeriodBounds } fr
 import type { EmployeeClientTracking } from '@/types';
 
 const MANAGEMENT_FEE_START_DAYS = 30;
+// What an automatic removal is marked with, so it can be told apart from one the owner made.
+const CHURN_VOID_MARK = 'system (client churned)';
 const SCHEDULE_SAFETY_CAP = 600; // 50 years of monthly fees — guards against a malformed launch date
 
 export interface ClientTrackingWithClient extends EmployeeClientTracking {
   clientName: string;
+  clientStatus: string; // the client's own status in Client Success ('Churned' when they have left)
+  clientChurnedAt: string | null; // …and the date that was recorded there
 }
 
 export function getTrackingForEmployee(employeeId: number): ClientTrackingWithClient[] {
   const db = getDb();
   return db.prepare(`
-    SELECT t.*, c.name AS clientName
+    SELECT t.*, c.name AS clientName, c.client_status AS clientStatus, c.churned_at AS clientChurnedAt
     FROM employee_client_tracking t
     JOIN clients c ON c.id = t.client_id
     WHERE t.employee_id = ?
@@ -30,7 +34,7 @@ export function addClientTracking(employeeId: number, clientId: number): number 
 
 export function updateClientTracking(
   id: number,
-  updates: { launchedAt?: string | null; active?: boolean; bonusOverride?: number | null; feeOverride?: number | null }
+  updates: { launchedAt?: string | null; active?: boolean; bonusOverride?: number | null; feeOverride?: number | null; churnedAt?: string | null }
 ) {
   const db = getDb();
   const sets: string[] = [];
@@ -42,6 +46,8 @@ export function updateClientTracking(
   // this must NOT collapse via `|| null` the way launchedAt does above.
   if ('bonusOverride' in updates) { sets.push('bonus_override = ?'); values.push(updates.bonusOverride); }
   if ('feeOverride' in updates) { sets.push('fee_override = ?'); values.push(updates.feeOverride); }
+  // Blank clears it, which hands the decision back to the client's own status in Client Success.
+  if ('churnedAt' in updates) { sets.push('churned_at = ?'); values.push(updates.churnedAt || null); }
   if (sets.length === 0) return;
   values.push(id);
   db.prepare(`UPDATE employee_client_tracking SET ${sets.join(', ')} WHERE id = ?`).run(...values);
@@ -78,6 +84,30 @@ function nextPayoutPeriodOnOrAfter(dateStr: string): PeriodBounds {
     probe.setDate(probe.getDate() + 1);
   }
   return getPeriodForDate(new Date(dateStr + 'T00:00:00'));
+}
+
+// When this client counts as churned for pay: the date set on this payroll row if there
+// is one, otherwise whatever Client Success says (a client moved to Churned there is
+// dated that day). A client that is Churned with no date on file is treated as
+// churned as of today — nothing is paid for this month or later, but earlier months
+// are left alone.
+export interface ChurnInfo {
+  churned: boolean;
+  date: string | null; // the date on file (null when churned but no date was ever recorded)
+  source: 'manual' | 'client' | null;
+}
+export function churnFor(row: Pick<ClientTrackingWithClient, 'churned_at' | 'clientStatus' | 'clientChurnedAt'>): ChurnInfo {
+  if (row.churned_at) return { churned: true, date: row.churned_at, source: 'manual' };
+  if (row.clientStatus === 'Churned') return { churned: true, date: row.clientChurnedAt ?? null, source: 'client' };
+  return { churned: false, date: null, source: null };
+}
+
+// No monthly fee is paid for the month a client churned in, or any month after it.
+// A fee belongs to the month of the payout it is paid on (that is the month in its
+// own label — "Oct 2026"), so this compares that month with the churn month.
+function feeBlockedByChurn(payoutDate: string, churn: ChurnInfo, today: string): boolean {
+  if (!churn.churned) return false;
+  return payoutDate.slice(0, 7) >= (churn.date ?? today).slice(0, 7);
 }
 
 function payoutMonthLabel(payoutDate: string): string {
@@ -187,7 +217,30 @@ export function syncClientManagementPay(employeeId: number) {
     ).run(periodId, description, amount);
   };
 
+  // A fee line the system wrote for a month that no longer counts (the client churned)
+  // comes off the payout that has not been paid yet. Only an automatic line nobody has
+  // touched: one that was hand-edited or restored is the owner's call and stays, and
+  // a payout already marked paid is history, never rewritten.
+  const voidUnpaidAutoLine = (description: string) => {
+    db.prepare(`
+      UPDATE pay_period_bonuses SET voided_at = datetime('now'), voided_by = '${CHURN_VOID_MARK}'
+      WHERE voided_at IS NULL AND added_by = 'system' AND edited_by IS NULL AND description = ?
+        AND pay_period_id IN (SELECT id FROM pay_periods WHERE employee_id = ? AND status = 'pending')
+    `).run(description, employeeId);
+  };
+  // …and the other way round: a line that was taken off only because of churn comes
+  // back when the churn no longer applies (a date typed by mistake, a client that
+  // returned). One the owner removed by hand is not touched — that stays removed.
+  const reinstateChurnVoidedLine = (description: string) => {
+    db.prepare(`
+      UPDATE pay_period_bonuses SET voided_at = NULL, voided_by = NULL
+      WHERE voided_at IS NOT NULL AND voided_by = '${CHURN_VOID_MARK}' AND added_by = 'system' AND description = ?
+        AND pay_period_id IN (SELECT id FROM pay_periods WHERE employee_id = ? AND status = 'pending')
+    `).run(description, employeeId);
+  };
+
   for (const row of rows) {
+    const churn = churnFor(row);
     // bonus_override/fee_override let a specific client pay something other
     // than the employee's flat rate — NULL means "use the flat rate", not
     // "$0". Changing an override only ever affects payments not yet
@@ -218,9 +271,15 @@ export function syncClientManagementPay(employeeId: number) {
     }
 
     const effectiveFee = row.fee_override ?? managementFee;
-    if (row.active && effectiveFee > 0) {
+    if (effectiveFee > 0) {
       for (const bounds of managementFeeSchedule(row.launched_at, today)) {
         const description = managementFeeDescription(row.clientName, payoutMonthLabel(bounds.payoutDate));
+        if (feeBlockedByChurn(bounds.payoutDate, churn, today)) {
+          voidUnpaidAutoLine(description);
+          continue;
+        }
+        if (!row.active) continue;
+        reinstateChurnVoidedLine(description);
         if (!bonusExists(description)) addBonus(bounds, description, effectiveFee);
       }
     }
@@ -241,6 +300,14 @@ export interface ClientManagementSummaryRow {
   feeOverride: number | null; // this client's recurring monthly amount, if overridden (CSM mode only)
   effectiveBonus: number; // bonusOverride ?? the employee's flat rate — what actually gets charged
   effectiveFee: number; // feeOverride ?? the employee's flat rate (0 in flat-fee mode, which has no recurring piece)
+  onboardLaunchBonusRemoved: boolean; // the bonus line was taken off a payout by hand
+  // Churn, for pay: no monthly fee from this client's churn month on.
+  churned: boolean;
+  churnedAt: string | null; // the date being used (null: churned in Client Success with no date on file)
+  churnSource: 'manual' | 'client' | null; // set on this payroll row, or followed from Client Success
+  manualChurnedAt: string | null; // what was typed on this payroll row (the field's own value)
+  clientChurnedAt: string | null; // what Client Success has, whatever is set here
+  clientStatus: string;
 }
 
 // Read-only summary for the tracker UI — grouped by client, unlike the flat
@@ -263,9 +330,10 @@ export function getClientManagementSummary(employeeId: number): ClientManagement
       const feeRow = db.prepare(`
         SELECT COALESCE(SUM(pb.amount), 0) AS total FROM pay_period_bonuses pb
         JOIN pay_periods p ON p.id = pb.pay_period_id
-        WHERE p.employee_id = ? AND pb.description = ?
+        WHERE p.employee_id = ? AND pb.description = ? AND pb.voided_at IS NULL
       `).get(employeeId, accountFeeDescription(row.clientName)) as any;
       const feeTotal = feeRow?.total ?? 0;
+      const flatChurn = churnFor(row);
       return {
         id: row.id, clientId: row.client_id, clientName: row.clientName,
         launchedAt: row.launched_at, active: !!row.active,
@@ -273,11 +341,16 @@ export function getClientManagementSummary(employeeId: number): ClientManagement
         totalEarned: feeTotal,
         bonusOverride: row.bonus_override, feeOverride: null,
         effectiveBonus: row.bonus_override ?? (employee?.per_client_fee ?? 0), effectiveFee: 0,
+        onboardLaunchBonusRemoved: false,
+        churned: flatChurn.churned, churnedAt: flatChurn.date, churnSource: flatChurn.source,
+        manualChurnedAt: row.churned_at, clientChurnedAt: row.clientChurnedAt, clientStatus: row.clientStatus,
       };
     }
 
     const bonusRow = db.prepare(`
-      SELECT COALESCE(SUM(pb.amount), 0) AS total FROM pay_period_bonuses pb
+      SELECT COALESCE(SUM(CASE WHEN pb.voided_at IS NULL THEN pb.amount END), 0) AS total,
+             COALESCE(SUM(CASE WHEN pb.voided_at IS NOT NULL THEN 1 END), 0) AS removed
+      FROM pay_period_bonuses pb
       JOIN pay_periods p ON p.id = pb.pay_period_id
       WHERE p.employee_id = ? AND pb.description = ?
     `).get(employeeId, onboardLaunchBonusDescription(row.clientName)) as any;
@@ -285,7 +358,7 @@ export function getClientManagementSummary(employeeId: number): ClientManagement
     const managementRow = db.prepare(`
       SELECT COUNT(*) AS cnt, COALESCE(SUM(pb.amount), 0) AS total FROM pay_period_bonuses pb
       JOIN pay_periods p ON p.id = pb.pay_period_id
-      WHERE p.employee_id = ? AND pb.description LIKE ? ESCAPE '\\'
+      WHERE p.employee_id = ? AND pb.description LIKE ? ESCAPE '\\' AND pb.voided_at IS NULL
     `).get(employeeId, `Client Management Fee — ${escapeLike(row.clientName)} (%`) as any;
 
     const bonusTotal = bonusRow?.total ?? 0;
@@ -296,11 +369,16 @@ export function getClientManagementSummary(employeeId: number): ClientManagement
     // already a real line item, counted above.) Same 30/60/90-day-from-launch
     // computation as managementFeeSchedule, so this can never disagree with
     // what actually gets charged.
+    const churn = churnFor(row);
     let nextPaymentDate: string | null = null;
     if (row.launched_at && row.active) {
       for (let n = 1; n <= SCHEDULE_SAFETY_CAP; n++) {
         const bounds = nextPayoutPeriodOnOrAfter(addDays(row.launched_at, MANAGEMENT_FEE_START_DAYS * n));
-        if (bounds.periodStart > today) { nextPaymentDate = bounds.payoutDate; break; }
+        if (bounds.periodStart > today) {
+          // Every later fee is in a later month, so once one is blocked they all are.
+          if (!feeBlockedByChurn(bounds.payoutDate, churn, today)) nextPaymentDate = bounds.payoutDate;
+          break;
+        }
       }
     }
 
@@ -317,6 +395,9 @@ export function getClientManagementSummary(employeeId: number): ClientManagement
       bonusOverride: row.bonus_override, feeOverride: row.fee_override,
       effectiveBonus: row.bonus_override ?? (employee?.client_onboard_launch_bonus ?? 0),
       effectiveFee: row.fee_override ?? (employee?.client_management_monthly_fee ?? 0),
+      onboardLaunchBonusRemoved: (bonusRow?.removed ?? 0) > 0 && bonusTotal === 0,
+      churned: churn.churned, churnedAt: churn.date, churnSource: churn.source,
+      manualChurnedAt: row.churned_at, clientChurnedAt: row.clientChurnedAt, clientStatus: row.clientStatus,
     };
   });
 }

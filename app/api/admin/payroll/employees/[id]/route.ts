@@ -15,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   syncClientManagementPay(Number(id));
   return NextResponse.json({
     employee,
-    periods: getPeriodsForEmployee(Number(id)),
+    periods: getPeriodsForEmployee(Number(id), { includeVoided: true }),
     clientTracking: getClientManagementSummary(Number(id)),
   });
 }

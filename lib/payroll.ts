@@ -1,5 +1,5 @@
 import { getDb } from './db';
-import type { Employee, PayPeriodWithTotal, PaymentMethod } from '@/types';
+import type { Employee, PayPeriodBonus, PayPeriodWithTotal, PaymentMethod } from '@/types';
 import { PAYMENT_METHODS } from './payroll-constants';
 
 export { PAYMENT_METHODS };
@@ -132,14 +132,20 @@ export function ensurePeriod(employeeId: number, bounds: PeriodBounds): number {
   return result.lastInsertRowid as number;
 }
 
-export function getPeriodWithTotal(periodId: number): PayPeriodWithTotal | undefined {
+// A removed line (voided_at set) is left out of bonusItems and of the total, so every
+// reader — the employee's own view, the Income Statement — sees only what is really owed.
+// includeVoided adds them back as voidedItems, for the admin screens that can restore them.
+export function getPeriodWithTotal(periodId: number, opts: { includeVoided?: boolean } = {}): PayPeriodWithTotal | undefined {
   const db = getDb();
   const period = db.prepare('SELECT * FROM pay_periods WHERE id = ?').get(periodId) as any;
   if (!period) return undefined;
-  const bonusItems = db.prepare('SELECT * FROM pay_period_bonuses WHERE pay_period_id = ? ORDER BY added_at').all(periodId) as any[];
+  const bonusItems = db.prepare('SELECT * FROM pay_period_bonuses WHERE pay_period_id = ? AND voided_at IS NULL ORDER BY added_at, id').all(periodId) as any[];
   const paymentRecords = db.prepare('SELECT * FROM payment_records WHERE pay_period_id = ? ORDER BY paid_at DESC, id DESC').all(periodId) as any[];
   const totalAmount = period.base_amount + bonusItems.reduce((s, b) => s + b.amount, 0);
-  return { ...period, bonusItems, paymentRecords, totalAmount };
+  const voidedItems = opts.includeVoided
+    ? db.prepare('SELECT * FROM pay_period_bonuses WHERE pay_period_id = ? AND voided_at IS NOT NULL ORDER BY voided_at, id').all(periodId) as PayPeriodBonus[]
+    : undefined;
+  return { ...period, bonusItems, ...(voidedItems ? { voidedItems } : {}), paymentRecords, totalAmount };
 }
 
 export interface RecordPaymentInput {
@@ -172,10 +178,94 @@ export function undoPayment(periodId: number) {
   db.prepare("UPDATE pay_periods SET status = 'pending', paid_at = NULL WHERE id = ?").run(periodId);
 }
 
-export function getPeriodsForEmployee(employeeId: number): PayPeriodWithTotal[] {
+export function getPeriodsForEmployee(employeeId: number, opts: { includeVoided?: boolean } = {}): PayPeriodWithTotal[] {
   const db = getDb();
   const periods = db.prepare('SELECT id FROM pay_periods WHERE employee_id = ? ORDER BY payout_date DESC').all(employeeId) as any[];
-  return periods.map(p => getPeriodWithTotal(p.id)!).filter(Boolean);
+  return periods.map(p => getPeriodWithTotal(p.id, opts)!).filter(Boolean);
+}
+
+// ── Editing a payout ────────────────────────────────────────────────────────
+// Everything below is for a payout that has NOT been paid yet. Once it is marked paid
+// its total has to keep matching what was actually sent, so it stays as it is — "Undo —
+// Mark as Pending" first if it genuinely needs correcting.
+export class PayrollEditError extends Error {
+  constructor(message: string, public status: number = 400) {
+    super(message);
+    this.name = 'PayrollEditError';
+  }
+}
+
+function requirePendingPeriod(periodId: number): void {
+  const period = getDb().prepare('SELECT status FROM pay_periods WHERE id = ?').get(periodId) as { status: string } | undefined;
+  if (!period) throw new PayrollEditError('Pay period not found', 404);
+  if (period.status === 'paid') throw new PayrollEditError('This payout is already marked paid — use "Undo — Mark as Pending" before changing it.', 409);
+}
+
+function requireLine(periodId: number, bonusId: number, wantVoided: boolean): PayPeriodBonus {
+  const line = getDb().prepare('SELECT * FROM pay_period_bonuses WHERE id = ? AND pay_period_id = ?').get(bonusId, periodId) as PayPeriodBonus | undefined;
+  if (!line || !!line.voided_at !== wantVoided) throw new PayrollEditError(wantVoided ? 'That line is not removed' : 'Line not found', 404);
+  return line;
+}
+
+const money = (v: unknown): number => {
+  const n = typeof v === 'string' && v.trim() === '' ? NaN : Number(v);
+  if (!Number.isFinite(n)) throw new PayrollEditError('amount must be a number');
+  return Math.round(n * 100) / 100;
+};
+
+// This payout's own base, for when it needs to differ from the employee's usual rate
+// (the base is copied onto each payout when it is created, so editing the employee's
+// rate never reaches a payout that already exists).
+export function setPeriodBase(periodId: number, amount: unknown): void {
+  requirePendingPeriod(periodId);
+  const base = money(amount);
+  if (base < 0) throw new PayrollEditError('base cannot be negative');
+  getDb().prepare('UPDATE pay_periods SET base_amount = ? WHERE id = ?').run(base, periodId);
+}
+
+export function addBonusLine(periodId: number, description: unknown, amount: unknown, by: string): void {
+  requirePendingPeriod(periodId);
+  const text = String(description ?? '').trim();
+  if (!text) throw new PayrollEditError('description is required');
+  getDb().prepare('INSERT INTO pay_period_bonuses (pay_period_id, description, amount, added_by) VALUES (?, ?, ?, ?)')
+    .run(periodId, text, money(amount), by);
+}
+
+// Amount for any line; the wording only for a line somebody typed — an automatic line
+// is found again by its wording, so renaming one would just get a fresh copy created.
+export function updateBonusLine(periodId: number, bonusId: number, patch: { amount?: unknown; description?: unknown }, by: string): void {
+  requirePendingPeriod(periodId);
+  const line = requireLine(periodId, bonusId, false);
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (patch.amount !== undefined) { sets.push('amount = ?'); values.push(money(patch.amount)); }
+  if (patch.description !== undefined) {
+    const text = String(patch.description).trim();
+    if (!text) throw new PayrollEditError('description cannot be empty');
+    if (line.added_by === 'system' && text !== line.description) {
+      throw new PayrollEditError("An automatic line's wording can't be changed — change its amount, or remove it and add your own.");
+    }
+    sets.push('description = ?'); values.push(text);
+  }
+  if (sets.length === 0) throw new PayrollEditError('Nothing to change');
+  getDb().prepare(`UPDATE pay_period_bonuses SET ${sets.join(', ')}, edited_by = ?, edited_at = datetime('now') WHERE id = ?`).run(...values, by, bonusId);
+}
+
+// Removing is marking, not deleting: the sync recreates any automatic line it cannot
+// find, so a deleted one came straight back. The row stays (and is skipped), counts for
+// nothing, and can be restored.
+export function removeBonusLine(periodId: number, bonusId: number, by: string): void {
+  requirePendingPeriod(periodId);
+  requireLine(periodId, bonusId, false);
+  getDb().prepare("UPDATE pay_period_bonuses SET voided_at = datetime('now'), voided_by = ? WHERE id = ?").run(by, bonusId);
+}
+
+// Restoring counts as an edit by a person, which is what tells the sync not to take an
+// automatic line off again just because the client churned — "pay it anyway" sticks.
+export function restoreBonusLine(periodId: number, bonusId: number, by: string): void {
+  requirePendingPeriod(periodId);
+  requireLine(periodId, bonusId, true);
+  getDb().prepare("UPDATE pay_period_bonuses SET voided_at = NULL, voided_by = NULL, edited_by = ?, edited_at = datetime('now') WHERE id = ?").run(by, bonusId);
 }
 
 // Makes sure the employee has a row for the current period (today) — called
