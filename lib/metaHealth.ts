@@ -6,6 +6,7 @@ import {
   fetchMetaTokenInfo, looksLikeAdAccountId, metaErrorMessage, metaWindow, normalizeAdAccountId, zonedStartOfDay, MetaApiError,
   type MetaAccountInfo, type MetaTokenInfo,
 } from './meta';
+import { addLeadTypes, assessDoubling, countByDay, describeDoubling, type LeadTypeTotals } from './metaLeadGap';
 import { Client } from '@/types';
 
 // "Is this Meta connection actually healthy, and are the leads it produces
@@ -34,13 +35,17 @@ export interface MetaCheck {
   account: MetaAccountInfo | null;
   token: { valid: boolean | null; neverExpires: boolean | null; expiresAt: string | null; daysLeft: number | null; type: string | null; scopes: string[] | null };
   delivery: { spend7d: number; spend30d: number; lastSpendDate: string | null } | null;
-  metaLeads: { last7d: number; last30d: number } | null; // as Meta counts them
+  // as Meta counts them. byType: what its "lead" total is made of (Instant Form, website Pixel…);
+  // daily: per day, in the ad account's timezone. Both absent on checks saved before they were kept.
+  metaLeads: { last7d: number; last30d: number; byType?: LeadTypeTotals; daily?: { date: string; leads: number }[] } | null;
   leadTracking: LeadReconciliation | null; // only for a client with GoHighLevel set up
   issues: MetaIssue[];
 }
 
 const FIX_NEW_TOKEN =
   'Create a System User token: Meta Business Settings → Users → System users → add one and assign this ad account to it ("View performance" is enough), then Generate token — pick your app (a Business-type app from developers.facebook.com added to the Business), tick ads_read, and set expiry to Never. Paste it under Edit Client. It never expires like a personal login token does, and one System User can cover every client whose ad account is shared with your Business.';
+const FIX_DOUBLE_COUNT =
+  'In Meta Events Manager open this ad account\'s Pixel and look at the Lead event: compare the Browser and Server counts. If the Pixel and the Conversions API (for example GoHighLevel\'s Facebook workflow action) both send Lead, they must share an event ID or Meta counts each lead twice; if the ads use an Instant Form and the thank-you page also fires Lead, keep only one of them. If nothing is duplicated, then leads really are being lost: in GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired, and check every lead form creates an opportunity in this pipeline. This dashboard\'s lead counts and cost-per-lead come from GoHighLevel, so they are not affected by Meta\'s double count — Meta\'s own results and optimisation are.';
 const FIX_ADS_URL_PARAMS =
   'On each ad (Ads Manager → the ad → Tracking → URL parameters) add: utm_source=fb_ad&utm_medium={{adset.name}}&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&campaign_id={{campaign.id}} — GoHighLevel\'s recommended setup. The lead form has to be on the landing page the ad opens; if visitors click through to another page first, the ad information is lost.';
 
@@ -141,7 +146,12 @@ export async function checkMetaConnection(rawToken: string, rawAccount: string):
   const spend7d = in7d.reduce((t, r) => t + spend(r), 0);
   const lastSpend = rows.filter((r) => r.spend > 0).map((r) => r.date).sort().pop() ?? null;
   check.delivery = { spend7d, spend30d, lastSpendDate: lastSpend };
-  check.metaLeads = { last7d: in7d.reduce((t, r) => t + r.leads, 0), last30d: rows.reduce((t, r) => t + r.leads, 0) };
+  check.metaLeads = {
+    last7d: in7d.reduce((t, r) => t + r.leads, 0),
+    last30d: rows.reduce((t, r) => t + r.leads, 0),
+    byType: addLeadTypes(rows.map((r) => r.leadTypes)),
+    daily: rows.map((r) => ({ date: r.date, leads: r.leads })),
+  };
 
   if (spend30d === 0) {
     issue('warn', 'No ad spend in the last 30 days — the ads are paused, out of budget, or blocked by a billing problem, or this is the wrong ad account.',
@@ -248,8 +258,15 @@ export async function checkLeadTracking(client: Client, agencyKey: string, check
     issue('error', `This pipeline has never had a single opportunity in it, despite Meta counting ${M} leads in the last 30 days alone — this isn't leads trickling through with some loss, it's nothing arriving at all.`,
       `Open location ${client.ghl_location_id} in GoHighLevel and check pipeline ${client.ghl_pipeline_id} is really the one Facebook leads land in — a different (often the default) pipeline in the same location is the usual cause. Also check Settings → Integrations → Facebook is connected.`);
   } else if (M >= 5 && G < 0.7 * M) {
-    issue('error', `Meta counted ${M} leads in the last 30 days but only ${G} new leads reached GoHighLevel — roughly ${M - G} are getting lost on the way in.`,
-      'In GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired; make sure every lead form is mapped to a workflow that creates an opportunity in this pipeline; and look for contacts that arrived without an opportunity.');
+    // About twice as many as GoHighLevel got is the signature of every lead being reported to
+    // Meta twice, which needs a different fix from leads genuinely going missing.
+    const doubling = assessDoubling(M, G, check.metaLeads.daily, countByDay(windowOpps.map((o) => o.createdAt), tz));
+    if (doubling.doubled) {
+      issue('warn', describeDoubling(doubling, M, G, check.metaLeads.byType), FIX_DOUBLE_COUNT);
+    } else {
+      issue('error', `Meta counted ${M} leads in the last 30 days but only ${G} new leads reached GoHighLevel — roughly ${M - G} are getting lost on the way in.`,
+        'In GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired; make sure every lead form is mapped to a workflow that creates an opportunity in this pipeline; and look for contacts that arrived without an opportunity.');
+    }
   } else if (G >= 5 && G > 1.5 * M) {
     issue('info', `GoHighLevel has ${G} new leads in 30 days against ${M} counted by Meta — some come from other sources or aren't reported back to Meta, so Meta can only learn from part of them.`);
   } else {

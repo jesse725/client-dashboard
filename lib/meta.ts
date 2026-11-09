@@ -389,12 +389,26 @@ export function metaLeadsFromActions(actions: { action_type: string; value: stri
   return onFacebook + (by.get('offsite_conversion.fb_pixel_lead') ?? 0);
 }
 
+// Every action type Meta reported whose name says "lead". `lead` is Meta's own total; the
+// others are the parts it is made of (on-Facebook Instant Form, website Pixel / Conversions
+// API…). Kept so a lead count that looks too high can be traced to where it comes from.
+export function leadTypesFromActions(actions: { action_type: string; value: string }[] | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const a of actions ?? []) {
+    if (!/lead/i.test(a.action_type)) continue;
+    const v = parseFloat(a.value);
+    if (Number.isFinite(v) && v > 0) out[a.action_type] = (out[a.action_type] ?? 0) + v;
+  }
+  return out;
+}
+
 export interface MetaDailyRow {
   date: string; // YYYY-MM-DD, in the ad account's timezone
   spend: number;
   impressions: number;
   clicks: number;
   leads: number; // as Meta counts them
+  leadTypes: Record<string, number>; // each lead-type count Meta reported that day (leadTypesFromActions)
 }
 
 // One row per day. Gives delivery (is it spending, and when did it last), and Meta's
@@ -413,6 +427,7 @@ export async function fetchMetaDailyInsights(token: string, adAccountId: string,
         impressions: parseInt(d.impressions ?? '0', 10),
         clicks: parseInt(d.clicks ?? '0', 10),
         leads: metaLeadsFromActions(d.actions),
+        leadTypes: leadTypesFromActions(d.actions),
       });
     }
     url = json.paging?.next ?? '';

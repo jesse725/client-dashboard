@@ -78,6 +78,21 @@ describe('computeFunnel', () => {
       const f = computeFunnel([lead('didnt_close')], NOW);
       expect(f.show).toMatchObject({ num: 1, den: 1 });
     });
+
+    // Real data: past appointments all still sitting in Booked because nobody moves a lead after
+    // the call. That is missing updates, not a 0% show rate — it must not read as one (or raise
+    // a "Low show rate" warning).
+    it('is n/a, not 0%, when appointments have passed but no outcome is recorded for any of them', () => {
+      const f = computeFunnel([lead('booked', { appointmentAt: PAST }), lead('booked', { appointmentAt: PAST }), lead('contacted')], NOW);
+      expect(f.show).toEqual({ num: 0, den: 0, pct: null });
+    });
+
+    it('reads as a real rate the moment one outcome is recorded', () => {
+      const f = computeFunnel([lead('booked', { appointmentAt: PAST }), lead('booked', { appointmentAt: PAST }), lead('no_show')], NOW);
+      expect(f.show).toMatchObject({ num: 0, den: 3, pct: 0 });
+      const g = computeFunnel([lead('booked', { appointmentAt: PAST }), lead('showed')], NOW);
+      expect(g.show).toMatchObject({ num: 1, den: 2, pct: 50 });
+    });
   });
 
   it('a lead being called but not yet responding is a lead, not a contact', () => {

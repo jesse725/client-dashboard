@@ -595,14 +595,23 @@ function OverviewTable({ clients, onSelect }: { clients: ClientRow[]; onSelect: 
                     <td className="px-4 py-3 text-center">{c.appointments > 0 ? c.appointments : '—'}</td>
                     <td className="px-4 py-3 text-center">
                       {c.appointments > 0 ? (
-                        <>
-                          <span className="font-semibold" style={{ color: c.show_pct == null ? 'var(--text-muted)' : c.show_pct >= 80 ? 'var(--green)' : c.show_pct >= 50 ? 'var(--yellow)' : 'var(--red)' }}>
-                            {c.shows}/{c.appointments}
+                        c.no_show === 0 ? (
+                          // Shows are "booked minus whoever sits in a No-Show stage". With nobody in one,
+                          // that is every appointment — which says nothing about whether they happened.
+                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}
+                            title="No results are being recorded for this client's appointments (nobody is in a No-Show stage), so whether they showed isn't known. This used to read every booked appointment as a show.">
+                            n/a
                           </span>
-                          {c.show_pct != null && (
-                            <span className="text-xs ml-1" style={{ color: 'var(--text-muted)' }}>({Math.round(c.show_pct)}%)</span>
-                          )}
-                        </>
+                        ) : (
+                          <span title="Every booked appointment counts as a show unless the lead sits in a No-Show stage.">
+                            <span className="font-semibold" style={{ color: c.show_pct == null ? 'var(--text-muted)' : c.show_pct >= 80 ? 'var(--green)' : c.show_pct >= 50 ? 'var(--yellow)' : 'var(--red)' }}>
+                              {c.shows}/{c.appointments}
+                            </span>
+                            {c.show_pct != null && (
+                              <span className="text-xs ml-1" style={{ color: 'var(--text-muted)' }}>({Math.round(c.show_pct)}%)</span>
+                            )}
+                          </span>
+                        )
                       ) : '—'}
                     </td>
                     <td className="px-4 py-3 text-center font-semibold" style={{ color: cpAppt > 0 && cpAppt <= 150 ? 'var(--green)' : cpAppt > 400 ? 'var(--red)' : cpAppt > 0 ? 'var(--yellow)' : 'var(--text-muted)' }}>

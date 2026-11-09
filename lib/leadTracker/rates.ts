@@ -3,7 +3,8 @@
 //   Contact rate = reached Contacted ÷ all leads
 //   Booking rate = reached Booked    ÷ reached Contacted
 //   Show rate    = reached Showed    ÷ reached Booked, counting only booked
-//                  leads whose appointment is already in the past
+//                  leads whose appointment is already in the past — and n/a until
+//                  at least one of them has a recorded outcome (Showed or No-show)
 //   Close rate   = reached Won       ÷ reached Showed
 //
 // "Reached" means the lead's furthest PATH stage (see stages.ts) is at or past
@@ -44,7 +45,7 @@ export function computeFunnel(leads: readonly RateLead[], nowIso: string): Funne
   const mapped = leads.filter((l) => l.currentStage !== null);
 
   let contacted = 0, booked = 0, showedAll = 0, won = 0;
-  let showEligible = 0, showShowed = 0;
+  let showEligible = 0, showShowed = 0, showNoShow = 0;
 
   for (const l of mapped) {
     const r = l.reachedOrder;
@@ -64,6 +65,7 @@ export function computeFunnel(leads: readonly RateLead[], nowIso: string): Funne
       if (happened) {
         showEligible++;
         if (r >= 3) showShowed++;
+        else if (l.currentStage === 'no_show') showNoShow++;
       }
     }
   }
@@ -73,7 +75,10 @@ export function computeFunnel(leads: readonly RateLead[], nowIso: string): Funne
     mapped: mapped.length,
     contact: rate(contacted, mapped.length),
     booking: rate(booked, contacted),
-    show: rate(showShowed, showEligible),
+    // An appointment whose date has passed but that still sits in Booked means nobody updated
+    // the stage — not that nobody turned up. With not one outcome (Showed or No-show) recorded
+    // among them, 0% would only report the missing updates, so there is no rate yet.
+    show: showShowed + showNoShow > 0 ? rate(showShowed, showEligible) : rate(0, 0),
     close: rate(won, showedAll),
   };
 }
