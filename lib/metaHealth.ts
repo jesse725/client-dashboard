@@ -6,7 +6,7 @@ import {
   fetchMetaTokenInfo, looksLikeAdAccountId, metaErrorMessage, metaWindow, normalizeAdAccountId, zonedStartOfDay, MetaApiError,
   type MetaAccountInfo, type MetaTokenInfo,
 } from './meta';
-import { addLeadTypes, assessDoubling, countByDay, describeDoubling, type LeadTypeTotals } from './metaLeadGap';
+import { addLeadTypes, assessDoubling, countByDay, describeDoubling, describeLeadParts, type LeadTypeTotals } from './metaLeadGap';
 import { Client } from '@/types';
 
 // "Is this Meta connection actually healthy, and are the leads it produces
@@ -45,7 +45,7 @@ export interface MetaCheck {
 const FIX_NEW_TOKEN =
   'Create a System User token: Meta Business Settings → Users → System users → add one and assign this ad account to it ("View performance" is enough), then Generate token — pick your app (a Business-type app from developers.facebook.com added to the Business), tick ads_read, and set expiry to Never. Paste it under Edit Client. It never expires like a personal login token does, and one System User can cover every client whose ad account is shared with your Business.';
 const FIX_DOUBLE_COUNT =
-  'In Meta Events Manager open this ad account\'s Pixel and look at the Lead event: compare the Browser and Server counts. If the Pixel and the Conversions API (for example GoHighLevel\'s Facebook workflow action) both send Lead, they must share an event ID or Meta counts each lead twice; if the ads use an Instant Form and the thank-you page also fires Lead, keep only one of them. If nothing is duplicated, then leads really are being lost: in GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired, and check every lead form creates an opportunity in this pipeline. This dashboard\'s lead counts and cost-per-lead come from GoHighLevel, so they are not affected by Meta\'s double count — Meta\'s own results and optimisation are.';
+  'In Meta Events Manager open this ad account\'s Pixel, look at the Lead event (Browser vs Server counts) and at what GoHighLevel\'s Facebook Conversion API workflow sends back: a Lead event sent for every new lead, on top of the Instant Form lead, makes Meta count each person twice. That doesn\'t hurt GoHighLevel — its count is the real one and is what this dashboard uses for cost-per-lead — but Meta\'s own "Leads" and cost-per-lead read about half the real figure, so report on the Instant Form results (or spend ÷ GoHighLevel\'s count) rather than Meta\'s total. If nothing like that is being sent, leads really are being lost: in GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired, and check every lead form creates an opportunity in this pipeline.';
 const FIX_ADS_URL_PARAMS =
   'On each ad (Ads Manager → the ad → Tracking → URL parameters) add: utm_source=fb_ad&utm_medium={{adset.name}}&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&campaign_id={{campaign.id}} — GoHighLevel\'s recommended setup. The lead form has to be on the landing page the ad opens; if visitors click through to another page first, the ad information is lost.';
 
@@ -264,8 +264,9 @@ export async function checkLeadTracking(client: Client, agencyKey: string, check
     if (doubling.doubled) {
       issue('warn', describeDoubling(doubling, M, G, check.metaLeads.byType), FIX_DOUBLE_COUNT);
     } else {
-      issue('error', `Meta counted ${M} leads in the last 30 days but only ${G} new leads reached GoHighLevel — roughly ${M - G} are getting lost on the way in.`,
-        'In GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired; make sure every lead form is mapped to a workflow that creates an opportunity in this pipeline; and look for contacts that arrived without an opportunity.');
+      const parts = describeLeadParts(check.metaLeads.byType);
+      issue('error', `Meta counted ${M} leads in the last 30 days but only ${G} new leads reached GoHighLevel — roughly ${M - G} are getting lost on the way in.${parts ? ` Meta's total is ${parts}, which shows which source the gap is in.` : ''}`,
+        'In GoHighLevel open Settings → Integrations → Facebook and reconnect it if it shows expired; make sure every lead form is mapped to a workflow that creates an opportunity in this pipeline; and look for contacts that arrived without an opportunity. Instant Form leads reach GoHighLevel through its Facebook integration; website leads through the landing page\'s own form — if the gap is in the website leads, check that form really creates an opportunity, and that the Pixel\'s Lead event fires only when the form is submitted.');
     }
   } else if (G >= 5 && G > 1.5 * M) {
     issue('info', `GoHighLevel has ${G} new leads in 30 days against ${M} counted by Meta — some come from other sources or aren't reported back to Meta, so Meta can only learn from part of them.`);

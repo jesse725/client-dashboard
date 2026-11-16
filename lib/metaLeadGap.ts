@@ -14,22 +14,39 @@ export function addLeadTypes(list: readonly (LeadTypeTotals | undefined)[]): Lea
   return out;
 }
 
-const PART_LABELS: Record<string, string> = {
-  'onsite_conversion.lead_grouped': 'Instant Form (on-Facebook) leads',
-  leadgen_grouped: 'Instant Form (on-Facebook) leads',
-  'offsite_conversion.fb_pixel_lead': 'website Pixel / Conversions API leads',
-};
+// The two things Meta's "lead" total is made of: leads from an on-Facebook Instant Form, and
+// "Lead" events from a website — the Pixel, or the Conversions API (which is how GoHighLevel's
+// Facebook integration can send a lead back to Meta). Meta also reports custom events whose
+// names merely contain "lead" (GoHighLevel stage events and the like); those are not leads.
+const INSTANT_FORM_TYPES = ['onsite_conversion.lead_grouped', 'leadgen_grouped'];
+const WEBSITE_TYPES = ['offsite_conversion.fb_pixel_lead'];
+
+export interface LeadSources { instantForm: number; website: number }
+
+export function leadSources(byType: LeadTypeTotals | undefined): LeadSources | null {
+  const first = (types: string[]) => {
+    for (const t of types) if ((byType?.[t] ?? 0) > 0) return Math.round(byType![t]);
+    return 0;
+  };
+  const instantForm = first(INSTANT_FORM_TYPES);
+  const website = first(WEBSITE_TYPES);
+  return instantForm + website > 0 ? { instantForm, website } : null;
+}
 
 // What Meta's "lead" total is made of, as a phrase — "18 Instant Form (on-Facebook) leads and
-// 18 website Pixel / Conversions API leads" — or null when Meta only reported the total.
+// 18 website Pixel / Conversions API leads" — or null when Meta doesn't say.
 export function describeLeadParts(byType: LeadTypeTotals | undefined): string | null {
-  const parts = Object.entries(byType ?? {})
-    .filter(([type, n]) => type !== 'lead' && n > 0)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  if (parts.length === 0) return null;
-  const words = parts.map(([type, n]) => `${Math.round(n)} ${PART_LABELS[type] ?? `"${type}" events`}`);
-  return words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  const s = leadSources(byType);
+  if (!s) return null;
+  const plural = (n: number) => (n === 1 ? '' : 's');
+  const parts: string[] = [];
+  if (s.instantForm > 0) parts.push(`${s.instantForm} Instant Form (on-Facebook) lead${plural(s.instantForm)}`);
+  if (s.website > 0) parts.push(`${s.website} website Pixel / Conversions API lead${plural(s.website)}`);
+  return parts.join(' and ');
 }
+
+// "About the same as", for counts that are only a handful.
+const matches = (n: number, of: number) => n > 0 && Math.abs(n - of) <= Math.max(1, Math.round(of * 0.2));
 
 // The calendar day (YYYY-MM-DD) an instant falls on in `timeZone` — UTC when the runtime
 // doesn't know that zone's name. null when `iso` isn't a date.
@@ -91,7 +108,11 @@ export function assessDoubling(
 export function describeDoubling(a: DoublingAssessment, metaTotal: number, ghlTotal: number, byType?: LeadTypeTotals): string {
   let s = `Meta counted ${metaTotal} leads in the last 30 days and GoHighLevel received ${ghlTotal} — about double (${(a.ratio ?? 0).toFixed(1)}×). That pattern usually means each lead is reported to Meta twice, not that leads are going missing.`;
   const parts = describeLeadParts(byType);
-  if (parts) s += ` Meta's total is made up of ${parts}.`;
+  if (parts) s += ` Meta's total is ${parts}.`;
+  const src = leadSources(byType);
+  if (src && matches(src.instantForm, ghlTotal) && matches(src.website, ghlTotal)) {
+    s += ` Each of those lines up with GoHighLevel's ${ghlTotal}, so the same people are counted twice — once as an Instant Form lead and again as a website "Lead" event (often the one GoHighLevel's Facebook integration sends back to Meta for every new lead).`;
+  }
   if (a.doubleDays >= 3) s += ` On ${a.doubleDays} of the ${a.comparedDays} days GoHighLevel received leads, Meta's count was exactly twice as high.`;
   return s;
 }

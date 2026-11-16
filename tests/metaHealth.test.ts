@@ -62,14 +62,17 @@ afterEach(() => {
 describe('Meta counting about twice what reached GoHighLevel', () => {
   it('is a warning about double counting — not "leads are getting lost" — with the evidence behind it', async () => {
     const daily = DAYS.map((date) => ({ date, leads: 2 }));
-    const check = metaCheck(daily, { lead: 16, 'offsite_conversion.fb_pixel_lead': 10, 'onsite_conversion.lead_grouped': 6 });
+    // As Meta really returns it: the Instant Form and website counts, plus GoHighLevel's own custom events.
+    const check = metaCheck(daily, { lead: 16, 'onsite_conversion.lead_grouped': 8, 'offsite_conversion.fb_pixel_lead': 8, onsite_web_lead: 8, offsite_lead_add_20_s_calls: 8, offsite_search_add_meta_leads: 8 });
     const issue = gap(await run(oppsOn(DAYS), check))!;
 
     expect(issue.level).toBe('warn');
     expect(issue.message).toContain('Meta counted 16 leads in the last 30 days and GoHighLevel received 8');
     expect(issue.message).toContain('about double (2.0×)');
     expect(issue.message).not.toContain('getting lost');
-    expect(issue.message).toContain('10 website Pixel / Conversions API leads and 6 Instant Form (on-Facebook) leads');
+    expect(issue.message).toContain('Meta\'s total is 8 Instant Form (on-Facebook) leads and 8 website Pixel / Conversions API leads.');
+    expect(issue.message).toContain('Each of those lines up with GoHighLevel\'s 8, so the same people are counted twice');
+    expect(issue.message).not.toContain('offsite_');
     expect(issue.message).toContain('On 8 of the 8 days');
     expect((issue as { fix?: string }).fix).toMatch(/Events Manager/);
     expect((issue as { fix?: string }).fix).toMatch(/leads really are being lost/);
@@ -95,6 +98,16 @@ describe('Meta counting far more than reached GoHighLevel', () => {
     expect(issue.level).toBe('error');
     expect(issue.message).toContain('Meta counted 32 leads in the last 30 days but only 3 new leads reached GoHighLevel');
     expect(issue.message).toContain('getting lost on the way in');
+  });
+
+  it('says which source the gap is in when Meta breaks its total down', async () => {
+    // Like a client whose Instant Form leads all arrive but whose website form is not wired to GoHighLevel.
+    const daily = DAYS.map((date) => ({ date, leads: 4 }));
+    const check = metaCheck(daily, { lead: 32, 'onsite_conversion.lead_grouped': 4, 'offsite_conversion.fb_pixel_lead': 28, onsite_web_lead: 28 });
+    const issue = gap(await run(oppsOn(DAYS.slice(0, 3)), check))!;
+    expect(issue.level).toBe('error');
+    expect(issue.message).toContain('Meta\'s total is 4 Instant Form (on-Facebook) leads and 28 website Pixel / Conversions API leads, which shows which source the gap is in.');
+    expect((issue as { fix?: string }).fix).toMatch(/website leads/);
   });
 });
 

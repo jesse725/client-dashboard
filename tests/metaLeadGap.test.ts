@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { leadTypesFromActions } from '@/lib/meta';
-import { addLeadTypes, assessDoubling, countByDay, describeDoubling, describeLeadParts, localDay } from '@/lib/metaLeadGap';
+import { addLeadTypes, assessDoubling, countByDay, describeDoubling, describeLeadParts, leadSources, localDay } from '@/lib/metaLeadGap';
+
+// What Meta actually returned for a client whose leads are counted twice (Hub City, 30 days):
+// "lead" is the sum of an Instant Form count and a website count, and GoHighLevel's own stage
+// events come back as extra types whose names happen to contain "lead".
+const HUB_CITY = {
+  lead: 18, 'onsite_conversion.lead_grouped': 9, 'offsite_conversion.fb_pixel_lead': 9, onsite_web_lead: 9,
+  offsite_lead_add_20_s_calls: 9, offsite_complete_registration_add_meta_leads: 9, offsite_search_add_meta_leads: 9, offsite_content_view_add_meta_leads: 9,
+};
 
 // Meta Health compares the leads Meta says it delivered with the leads that reached
 // GoHighLevel. For most clients Meta says about twice as many; these are the pieces that tell
@@ -27,19 +35,25 @@ describe('leadTypesFromActions', () => {
   });
 });
 
-describe('describeLeadParts', () => {
-  it('names the parts, biggest first, and leaves out the total', () => {
+describe('leadSources / describeLeadParts', () => {
+  it('names the two sources of Meta\'s lead total — Instant Form first — and nothing else', () => {
+    expect(leadSources(HUB_CITY)).toEqual({ instantForm: 9, website: 9 });
+    expect(describeLeadParts(HUB_CITY)).toBe('9 Instant Form (on-Facebook) leads and 9 website Pixel / Conversions API leads');
     expect(describeLeadParts({ lead: 40, 'offsite_conversion.fb_pixel_lead': 18, 'onsite_conversion.lead_grouped': 22 }))
       .toBe('22 Instant Form (on-Facebook) leads and 18 website Pixel / Conversions API leads');
   });
 
-  it('is null when Meta reported only the total', () => {
-    expect(describeLeadParts({ lead: 12 })).toBeNull();
-    expect(describeLeadParts(undefined)).toBeNull();
+  it('works with only one source, and says "lead" for one', () => {
+    expect(describeLeadParts({ lead: 3, 'onsite_conversion.lead_grouped': 3 })).toBe('3 Instant Form (on-Facebook) leads');
+    expect(describeLeadParts({ lead: 1, 'offsite_conversion.fb_pixel_lead': 1 })).toBe('1 website Pixel / Conversions API lead');
+    expect(leadSources({ lead: 4, leadgen_grouped: 4 })).toEqual({ instantForm: 4, website: 0 });
   });
 
-  it('shows the raw name of a type it has no label for', () => {
-    expect(describeLeadParts({ lead: 5, onsite_web_lead: 5 })).toBe('5 "onsite_web_lead" events');
+  it('is null when Meta reported only the total, or only custom events that merely contain "lead"', () => {
+    expect(describeLeadParts({ lead: 12 })).toBeNull();
+    expect(describeLeadParts({ lead: 12, offsite_lead_add_20_s_calls: 12, onsite_web_lead: 12 })).toBeNull();
+    expect(describeLeadParts(undefined)).toBeNull();
+    expect(leadSources(undefined)).toBeNull();
   });
 });
 
@@ -94,18 +108,26 @@ describe('assessDoubling', () => {
 });
 
 describe('describeDoubling', () => {
-  it('states the numbers, what the total is made of, and the days it held', () => {
-    const text = describeDoubling({ doubled: true, ratio: 2, comparedDays: 9, doubleDays: 7 }, 36, 18, { lead: 36, 'offsite_conversion.fb_pixel_lead': 36 });
-    expect(text).toContain('Meta counted 36 leads in the last 30 days and GoHighLevel received 18');
+  it('states the numbers, the two sources, that each matches GoHighLevel, and the days it held', () => {
+    const text = describeDoubling({ doubled: true, ratio: 2, comparedDays: 9, doubleDays: 7 }, 18, 9, HUB_CITY);
+    expect(text).toContain('Meta counted 18 leads in the last 30 days and GoHighLevel received 9');
     expect(text).toContain('about double (2.0×)');
     expect(text).toContain('not that leads are going missing');
-    expect(text).toContain('36 website Pixel / Conversions API leads');
+    expect(text).toContain('Meta\'s total is 9 Instant Form (on-Facebook) leads and 9 website Pixel / Conversions API leads.');
+    expect(text).toContain('Each of those lines up with GoHighLevel\'s 9, so the same people are counted twice');
     expect(text).toContain('On 7 of the 9 days');
+    expect(text).not.toContain('offsite_'); // none of GoHighLevel's custom event names leak into the sentence
+  });
+
+  it('does not claim the same people are counted twice when the sources do not line up with GoHighLevel', () => {
+    const text = describeDoubling({ doubled: true, ratio: 1.8, comparedDays: 2, doubleDays: 0 }, 29, 16, { lead: 29, 'onsite_conversion.lead_grouped': 25, 'offsite_conversion.fb_pixel_lead': 4 });
+    expect(text).toContain('Meta\'s total is 25 Instant Form (on-Facebook) leads and 4 website Pixel / Conversions API leads.');
+    expect(text).not.toContain('counted twice');
   });
 
   it('leaves out what it cannot support', () => {
     const text = describeDoubling({ doubled: true, ratio: 1.9, comparedDays: 2, doubleDays: 1 }, 38, 20);
-    expect(text).not.toContain('made up of');
+    expect(text).not.toContain('Meta\'s total is');
     expect(text).not.toContain('On 1 of');
   });
 });
