@@ -27,14 +27,14 @@ export default function AdminHomePage() {
   const cards = [
     {
       href: SIDE_PATH.av,
-      title: `Client Success · ${SIDE_LABEL.av}`,
+      title: `${SIDE_LABEL.av} Client Success`,
       desc: 'MRR, LTV, churn, testimonials & client health across the AV accounts',
       icon: <BarChart2 size={22} />,
       color: 'var(--accent)',
     },
     {
       href: SIDE_PATH.alf,
-      title: `Client Success · ${SIDE_LABEL.alf}`,
+      title: `${SIDE_LABEL.alf} Client Success`,
       desc: 'The same view for the assisted living & memory care facilities — tours instead of in-home estimates',
       icon: <Building2 size={22} />,
       color: '#14b8a6',
@@ -42,7 +42,7 @@ export default function AdminHomePage() {
     {
       href: '/admin/onboard',
       title: 'Onboard Client',
-      desc: 'Set up a new client account, GHL connection & billing details',
+      desc: 'Set up a new client — pick AV or ALF and it lands in that Client Success — plus GHL connection & billing details',
       icon: <Plus size={22} />,
       color: 'var(--yellow)',
     },

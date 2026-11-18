@@ -7,7 +7,7 @@ import {
   Loader2, Search, ChevronRight,
 } from 'lucide-react';
 import MetaConnectionTest from '@/components/MetaConnectionTest';
-import { SIDES, SIDE_LABEL, SIDE_NAME, WORDS, detectTourStage, parseSide, type Side } from '@/lib/side';
+import { SIDES, SIDE_LABEL, SIDE_NAME, SIDE_PATH, detectTourStage, parseSide, sideOf, type Side } from '@/lib/side';
 
 interface Stage { id: string; name: string; position: number; }
 interface Pipeline { id: string; name: string; stages: Stage[]; }
@@ -248,6 +248,13 @@ function OnboardPage() {
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
               Dashboard created · GHL stages mapped · Share link generated
             </p>
+            {/* Which Client Success the client was put in, with a way straight to it */}
+            <p className="text-sm mt-3">
+              Added to{' '}
+              <Link href={SIDE_PATH[sideOf(created)]} className="font-semibold underline" style={{ color: 'var(--accent)' }}>
+                {SIDE_LABEL[sideOf(created)]} Client Success
+              </Link>
+            </p>
           </div>
 
           {/* Client login info */}
@@ -387,7 +394,7 @@ function OnboardPage() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
-                  <Label>Which side of Client Success?</Label>
+                  <Label>Which Client Success does this client go in?</Label>
                   <div className="flex rounded-lg p-0.5 gap-0.5 w-fit" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                     {SIDES.map(sd => (
                       <button key={sd} type="button" onClick={() => set('vertical', sd)}
@@ -398,7 +405,7 @@ function OnboardPage() {
                     ))}
                   </div>
                   <p className="text-xs mt-1.5" style={{ color: 'var(--text-muted)' }}>
-                    {SIDE_NAME[form.vertical]} — {form.vertical === 'alf' ? 'counted in tours instead of in-home estimates.' : 'counted in in-home estimates.'}
+                    Goes in {SIDE_LABEL[form.vertical]} Client Success — {SIDE_NAME[form.vertical]}, {form.vertical === 'alf' ? 'counted in tours instead of in-home estimates.' : 'counted in in-home estimates.'}
                   </p>
                 </div>
                 <div className="col-span-2">
