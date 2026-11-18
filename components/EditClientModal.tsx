@@ -4,6 +4,7 @@ import { useSession } from 'next-auth/react';
 import { Client } from '@/types';
 import { X, Link2, Copy, Check, Trash2, Search, Loader2, CheckCircle } from 'lucide-react';
 import MetaConnectionTest from './MetaConnectionTest';
+import { SIDES, SIDE_LABEL, WORDS, detectTourStage, sideOf, type Side } from '@/lib/side';
 
 interface Props {
   client: Client;
@@ -27,6 +28,8 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
   const canViewFinancials = !!(session?.user as any)?.canViewFinancials;
 
   const [form, setForm] = useState({
+    // Which side of Client Success the client is on (AV or ALF)
+    vertical: sideOf(client) as Side,
     name: client.name,
     contact_name: (client as any).contact_name ?? '',
     contact_email: (client as any).contact_email ?? '',
@@ -101,9 +104,16 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
           const n = s.name.toLowerCase();
           if (!updates.stage_leads && (n.includes('new lead') || n.includes('new prospect') || n === 'lead')) updates.stage_leads = s.id;
           if (!updates.stage_contacted && (n.includes('contact') || n.includes('respond'))) updates.stage_contacted = s.id;
-          if (!updates.stage_phone && (n.includes('phone') || n.includes('discovery') || (n.includes('call') && n.includes('book')))) updates.stage_phone = s.id;
-          if (!updates.stage_inhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) updates.stage_inhome = s.id;
+          if (form.vertical === 'av') {
+            if (!updates.stage_phone && (n.includes('phone') || n.includes('discovery') || (n.includes('call') && n.includes('book')))) updates.stage_phone = s.id;
+            if (!updates.stage_inhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) updates.stage_inhome = s.id;
+          }
           if (!updates.stage_unqualified && (n.includes('unqualified') || n.includes('disqualified') || n.includes('not a fit'))) updates.stage_unqualified = s.id;
+        }
+        // A facility's appointment is the tour, which takes the in-home estimate's slot.
+        if (form.vertical === 'alf') {
+          const tour = detectTourStage(match.stages);
+          if (tour) updates.stage_inhome = tour;
         }
         setForm((f) => ({ ...f, ...updates }));
       }
@@ -178,6 +188,12 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
             <div className="col-span-2">
               <Label>Client Name</Label>
               <input className="input" value={form.name} onChange={(e) => set('name', e.target.value)} required />
+            </div>
+            <div className="col-span-2">
+              <Label>Side of Client Success</Label>
+              <select className="input" value={form.vertical} onChange={(e) => set('vertical', e.target.value)}>
+                {SIDES.map((sd) => <option key={sd} value={sd}>{SIDE_LABEL[sd]}{sd === 'alf' ? ' — assisted living / memory care (tours)' : ' — audio / video (in-home estimates)'}</option>)}
+              </select>
             </div>
             <div>
               <Label>Start Date</Label>
@@ -328,13 +344,18 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
               )}
             </div>
             <div />
-            {[
+            {(form.vertical === 'alf' ? [
+              { key: 'stage_leads', label: 'New Lead' },
+              { key: 'stage_contacted', label: 'Contacted' },
+              { key: 'stage_inhome', label: WORDS.alf.bookedStage },
+              { key: 'stage_unqualified', label: 'Unqualified' },
+            ] : [
               { key: 'stage_leads', label: 'New Lead' },
               { key: 'stage_contacted', label: 'Contacted' },
               { key: 'stage_phone', label: 'Booked Phone' },
-              { key: 'stage_inhome', label: 'Booked In-Home' },
+              { key: 'stage_inhome', label: WORDS.av.bookedStage },
               { key: 'stage_unqualified', label: 'Unqualified' },
-            ].map(({ key, label }) => (
+            ]).map(({ key, label }) => (
               <div key={key}>
                 <Label>Stage — {label}</Label>
                 {selectedPipeline ? (

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Client, Quote, PipelineStats } from '@/types';
 import { calcMetrics } from '@/lib/metrics';
 import { adAccountLink } from '@/lib/adAccountLink';
+import { WORDS, sideOf } from '@/lib/side';
 import {
   ArrowLeft, RefreshCw, ExternalLink, FileText,
   TrendingUp, Users, PhoneCall, Home, XCircle, DollarSign,
@@ -214,7 +215,17 @@ export default function ClientDashboardPage() {
   const roi = totalCost > 0 ? ((m.totalRevenue - totalCost) / totalCost) * 100 : 0;
   const roas = adSpend > 0 ? m.totalRevenue / adSpend : 0;
   const cpl = pipeline.leads > 0 ? adSpend / pipeline.leads : 0;
-  const cpih = (pipeline.inhome || 0) > 0 ? adSpend / (pipeline.inhome || 0) : 0;
+  // ALF (assisted living / memory care) counts TOURS where AV counts in-home estimates: `inhome` is the
+  // number of tours booked, and a tour is completed unless it sits in a No-Show or Rescheduled stage.
+  const side = sideOf(client);
+  const alf = side === 'alf';
+  const words = WORDS[side];
+  const toursBooked = pipeline.inhome || 0;
+  const toursCompleted = Math.max(0, toursBooked - (pipeline.noShow || 0));
+  // AV: ad spend per booked in-home estimate. ALF: per COMPLETED tour — what a facility is promised.
+  const cpih = alf
+    ? (toursCompleted > 0 ? adSpend / toursCompleted : 0)
+    : (pipeline.inhome || 0) > 0 ? adSpend / (pipeline.inhome || 0) : 0;
 
   const totalQuoted = quotes.reduce((s, q) => s + q.value, 0);
   const openValue = quotes.filter(q => q.status === 'open').reduce((s, q) => s + q.value, 0);
@@ -398,9 +409,9 @@ export default function ClientDashboardPage() {
                 icon={<Target size={14} />}
               />
               <StatCard
-                label="Cost / In-Home"
+                label={words.costPerBooked}
                 value={cpih > 0 ? `$${Math.round(cpih).toLocaleString()}` : '—'}
-                sub={`cost per in-home est. (${pipeline.inhome || 0})`}
+                sub={alf ? `cost per completed tour (${toursCompleted})` : `cost per in-home est. (${pipeline.inhome || 0})`}
                 icon={<Home size={14} />}
               />
               {metaStats ? (
@@ -505,12 +516,25 @@ export default function ClientDashboardPage() {
             <FunnelBar label="Contacted" count={pipeline.contacted} max={totalLeads} color="#a78bfa"
               icon={<PhoneCall size={14} />}
               rate={pipeline.leads > 0 ? `${((pipeline.contacted / pipeline.leads) * 100).toFixed(1)}% contact rate` : undefined} />
-            <FunnelBar label="Phone Booked" count={pipeline.phone} max={totalLeads} color="var(--yellow)"
-              icon={<PhoneCall size={14} />}
-              rate={pipeline.leads > 0 ? `${((pipeline.phone / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
-            <FunnelBar label="In-Home Booked" count={pipeline.inhome} max={totalLeads} color="var(--green)"
-              icon={<Home size={14} />}
-              rate={pipeline.phone > 0 ? `${((pipeline.inhome / pipeline.phone) * 100).toFixed(1)}% of booked` : undefined} />
+            {alf ? (
+              <>
+                <FunnelBar label={words.booked} count={toursBooked} max={totalLeads} color="var(--yellow)"
+                  icon={<Home size={14} />}
+                  rate={pipeline.leads > 0 ? `${((toursBooked / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
+                <FunnelBar label={words.shows} count={toursCompleted} max={totalLeads} color="var(--green)"
+                  icon={<CheckCircle size={14} />}
+                  rate={toursBooked > 0 ? `${((toursCompleted / toursBooked) * 100).toFixed(1)}% of booked` : undefined} />
+              </>
+            ) : (
+              <>
+                <FunnelBar label="Phone Booked" count={pipeline.phone} max={totalLeads} color="var(--yellow)"
+                  icon={<PhoneCall size={14} />}
+                  rate={pipeline.leads > 0 ? `${((pipeline.phone / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
+                <FunnelBar label="In-Home Booked" count={pipeline.inhome} max={totalLeads} color="var(--green)"
+                  icon={<Home size={14} />}
+                  rate={pipeline.phone > 0 ? `${((pipeline.inhome / pipeline.phone) * 100).toFixed(1)}% of booked` : undefined} />
+              </>
+            )}
             <FunnelBar label="Unqualified" count={pipeline.unqualified} max={totalLeads} color="var(--red)"
               icon={<XCircle size={14} />} />
           </div>
@@ -518,17 +542,46 @@ export default function ClientDashboardPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <RatePill label="Contact Rate" value={`${m.contactRate.toFixed(1)}%`}
               color={m.contactRate >= 50 ? 'var(--green)' : 'var(--yellow)'}
-              sub={`contacted + phone + in-home / leads`} />
-            <RatePill label="Lead → Appointment" value={`${m.leadToApptRate.toFixed(1)}%`}
+              sub={alf ? 'contacted + tours booked / leads' : `contacted + phone + in-home / leads`} />
+            <RatePill label={alf ? 'Lead → Tour' : 'Lead → Appointment'} value={`${m.leadToApptRate.toFixed(1)}%`}
               color={m.leadToApptRate >= 20 ? 'var(--green)' : 'var(--yellow)'}
-              sub={`${m.totalAppointments} appts (phone + in-home)`} />
-            <RatePill label="Appointment → Close" value={`${m.apptToCloseRate.toFixed(1)}%`}
-              color={m.apptToCloseRate >= 30 ? 'var(--green)' : 'var(--yellow)'}
-              sub={`${m.closedDeals} closed of ${m.totalAppointments} appts`} />
+              sub={alf ? `${m.totalAppointments} tours booked` : `${m.totalAppointments} appts (phone + in-home)`} />
+            {alf ? (
+              <RatePill label="Tour Completion" value={toursBooked > 0 ? `${((toursCompleted / toursBooked) * 100).toFixed(1)}%` : '—'}
+                color={toursBooked > 0 && toursCompleted / toursBooked >= 0.8 ? 'var(--green)' : 'var(--yellow)'}
+                sub="of booked tours" />
+            ) : (
+              <RatePill label="Appointment → Close" value={`${m.apptToCloseRate.toFixed(1)}%`}
+                color={m.apptToCloseRate >= 30 ? 'var(--green)' : 'var(--yellow)'}
+                sub={`${m.closedDeals} closed of ${m.totalAppointments} appts`} />
+            )}
           </div>
         </section>
 
+        {/* ─── SECTION 3 (ALF): Tour Results ───────────────────────────── */}
+        {alf && (
+          <section>
+            <SectionHeader icon={<DollarSign size={15} />} title="Tour Results" />
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              <StatCard label="Ad Spend" value={`$${Math.round(adSpend).toLocaleString()}`}
+                sub={metaStats ? 'live from Meta' : 'estimated'} color="var(--accent)" icon={<DollarSign size={14} />} />
+              <StatCard label="Cost Per Lead" value={cpl > 0 ? `$${Math.round(cpl).toLocaleString()}` : '—'}
+                sub={pipeline.leads > 0 ? `${pipeline.leads} leads` : 'no leads yet'} icon={<DollarSign size={14} />} />
+              <StatCard label={words.appointments} value={String(toursBooked)}
+                sub={pipeline.leads > 0 ? `${((toursBooked / pipeline.leads) * 100).toFixed(1)}% of leads` : 'no leads yet'}
+                color="var(--yellow)" icon={<Home size={14} />} />
+              <StatCard label={words.shows} value={String(toursCompleted)}
+                sub={`${Math.max(0, toursBooked - toursCompleted)} marked No-Show / Rescheduled`}
+                color="var(--green)" icon={<CheckCircle size={14} />} />
+              <StatCard label={words.costPer} value={cpih > 0 ? `$${Math.round(cpih).toLocaleString()}` : '—'}
+                sub={words.costPerHint} icon={<Target size={14} />} />
+            </div>
+            <p className="text-xs mt-3" style={{ color: 'var(--text-muted)' }}>{words.showsHint}</p>
+          </section>
+        )}
+
         {/* ─── SECTION 3: Sales ────────────────────────────────────────── */}
+        {!alf && (
         <section>
           <div className="flex items-center justify-between mb-5">
             <div className="flex items-center gap-3">
@@ -697,9 +750,11 @@ export default function ClientDashboardPage() {
             </div>
           )}
         </section>
+        )}
 
 
         {/* ─── SECTION 4: ROI / ROAS / CAC ─────────────────────────────── */}
+        {!alf && (
         <section>
           <SectionHeader icon={<Zap size={15} />} title="Performance Summary" />
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -730,6 +785,7 @@ export default function ClientDashboardPage() {
             <span>Total Invested <span className="font-semibold" style={{ color: 'var(--text)' }}>${Math.round(totalCost).toLocaleString()}</span></span>
           </div>
         </section>
+        )}
 
         {/* ─── SECTION 5: Issues & Solutions ──────────────────────────── */}
         <section>

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { X, RefreshCw, CheckCircle } from 'lucide-react';
 import { GHLPipeline } from '@/lib/ghl';
+import { WORDS, sideOf } from '@/lib/side';
 
 interface Props {
   client: { id: number; name: string };
@@ -10,6 +11,7 @@ interface Props {
 }
 
 interface ClientDetail {
+  vertical?: string | null;
   ghl_pipeline_id: string | null;
   stage_leads: string | null;
   stage_unqualified: string | null;
@@ -77,11 +79,15 @@ export default function StageMappingModal({ client, onClose, onSaved }: Props) {
     setTimeout(() => { onSaved(); }, 800);
   }
 
+  // An ALF client's one appointment is the tour, which takes the in-home slot (no call step).
+  const isAlf = sideOf(detail) === 'alf';
   const FUNNEL_STEPS = [
     { key: 'leads' as const, label: 'Leads Generated', hint: 'First stage — new inbound leads' },
     { key: 'unqualified' as const, label: 'Unqualified', hint: 'Leads marked as not a fit' },
-    { key: 'phone' as const, label: 'Booked Phone Call', hint: 'Phone / discovery call booked' },
-    { key: 'inhome' as const, label: 'Booked In-Home', hint: 'In-home consultation booked' },
+    ...(isAlf ? [] : [{ key: 'phone' as const, label: 'Booked Phone Call', hint: 'Phone / discovery call booked' }]),
+    isAlf
+      ? { key: 'inhome' as const, label: WORDS.alf.bookedStage, hint: 'Tour booked — later tour stages (Toured, Deposit, Moved in…) are counted from the stage names' }
+      : { key: 'inhome' as const, label: WORDS.av.bookedStage, hint: 'In-home consultation booked' },
   ];
 
   return (

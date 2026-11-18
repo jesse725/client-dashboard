@@ -7,6 +7,7 @@ import {
   Loader2, Search, ChevronRight,
 } from 'lucide-react';
 import MetaConnectionTest from '@/components/MetaConnectionTest';
+import { SIDES, SIDE_LABEL, SIDE_NAME, WORDS, detectTourStage, parseSide, type Side } from '@/lib/side';
 
 interface Stage { id: string; name: string; position: number; }
 interface Pipeline { id: string; name: string; stages: Stage[]; }
@@ -37,6 +38,8 @@ function OnboardPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefillId = searchParams.get('prefill');
+  // Opened from the ALF side of Client Success (?side=alf) it starts on ALF.
+  const startSide: Side = parseSide(searchParams.get('side')) ?? 'av';
   const [step, setStep] = useState(0);
   const [prefillData, setPrefillData] = useState<any>(null);
   const [pendingClients, setPendingClients] = useState<any[]>([]);
@@ -50,6 +53,8 @@ function OnboardPage() {
   const [stageError, setStageError] = useState('');
 
   const [form, setForm] = useState({
+    // Which side of Client Success this client is on — AV (in-home estimates) or ALF (tours)
+    vertical: startSide as Side,
     name: '',
     contact_name: '',
     contact_email: '',
@@ -148,9 +153,16 @@ function OnboardPage() {
           const n = s.name.toLowerCase();
           if (!updates.stage_leads && (n.includes('new lead') || n.includes('new prospect') || n === 'lead')) updates.stage_leads = s.id;
           if (!updates.stage_contacted && (n.includes('contact') || n.includes('respond'))) updates.stage_contacted = s.id;
-          if (!updates.stage_phone && (n.includes('phone') || n.includes('discovery') || (n.includes('call') && n.includes('book')))) updates.stage_phone = s.id;
-          if (!updates.stage_inhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) updates.stage_inhome = s.id;
+          if (form.vertical === 'av') {
+            if (!updates.stage_phone && (n.includes('phone') || n.includes('discovery') || (n.includes('call') && n.includes('book')))) updates.stage_phone = s.id;
+            if (!updates.stage_inhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) updates.stage_inhome = s.id;
+          }
           if (!updates.stage_unqualified && (n.includes('unqualified') || n.includes('disqualified') || n.includes('not a fit'))) updates.stage_unqualified = s.id;
+        }
+        // A facility's appointment is the tour, which takes the in-home estimate's slot.
+        if (form.vertical === 'alf') {
+          const tour = detectTourStage(p.stages);
+          if (tour) updates.stage_inhome = tour;
         }
         setForm(f => ({ ...f, ...updates }));
       }
@@ -375,6 +387,21 @@ function OnboardPage() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
+                  <Label>Which side of Client Success?</Label>
+                  <div className="flex rounded-lg p-0.5 gap-0.5 w-fit" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    {SIDES.map(sd => (
+                      <button key={sd} type="button" onClick={() => set('vertical', sd)}
+                        className="px-4 py-1.5 rounded-md text-sm font-medium transition-all"
+                        style={{ background: form.vertical === sd ? 'var(--accent)' : 'transparent', color: form.vertical === sd ? '#fff' : 'var(--text-muted)' }}>
+                        {SIDE_LABEL[sd]}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs mt-1.5" style={{ color: 'var(--text-muted)' }}>
+                    {SIDE_NAME[form.vertical]} — {form.vertical === 'alf' ? 'counted in tours instead of in-home estimates.' : 'counted in in-home estimates.'}
+                  </p>
+                </div>
+                <div className="col-span-2">
                   <Label>Company / Business Name</Label>
                   <input className="input" value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Smart Wire Systems" required />
                 </div>
@@ -480,13 +507,18 @@ function OnboardPage() {
 
                   {selectedPipeline && (
                     <div className="grid grid-cols-2 gap-3">
-                      {[
+                      {(form.vertical === 'alf' ? [
+                        { key: 'stage_leads', label: 'New Lead Stage' },
+                        { key: 'stage_contacted', label: 'Contacted Stage' },
+                        { key: 'stage_inhome', label: 'Tour Booked Stage' },
+                        { key: 'stage_unqualified', label: 'Unqualified Stage' },
+                      ] : [
                         { key: 'stage_leads', label: 'New Lead Stage' },
                         { key: 'stage_contacted', label: 'Contacted Stage' },
                         { key: 'stage_phone', label: 'Discovery Call Stage' },
                         { key: 'stage_inhome', label: 'In-Person Quote Stage' },
                         { key: 'stage_unqualified', label: 'Unqualified Stage' },
-                      ].map(({ key, label }) => (
+                      ]).map(({ key, label }) => (
                         <div key={key}>
                           <Label>{label}</Label>
                           <select className="input" value={(form as any)[key]} onChange={e => set(key, e.target.value)}>
@@ -557,11 +589,12 @@ function OnboardPage() {
               <div className="rounded-lg p-4 space-y-1.5 text-sm" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <p className="font-semibold mb-2">Ready to create</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>Client:</span> {form.name || '—'}</p>
+                <p><span style={{ color: 'var(--text-muted)' }}>Side:</span> {SIDE_LABEL[form.vertical]}</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>Start date:</span> {form.start_date}</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>Retainer:</span> ${form.retainer_price || 0}/mo</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>Daily ad spend:</span> ${form.daily_ad_spend || 0}/day</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>GHL location:</span> {form.ghl_location_id || '—'}</p>
-                <p><span style={{ color: 'var(--text-muted)' }}>Pipeline stages mapped:</span> {[form.stage_leads, form.stage_contacted, form.stage_phone, form.stage_inhome, form.stage_unqualified].filter(Boolean).length} / 5</p>
+                <p><span style={{ color: 'var(--text-muted)' }}>Pipeline stages mapped:</span> {(form.vertical === 'alf' ? [form.stage_leads, form.stage_contacted, form.stage_inhome, form.stage_unqualified] : [form.stage_leads, form.stage_contacted, form.stage_phone, form.stage_inhome, form.stage_unqualified]).filter(Boolean).length} / {form.vertical === 'alf' ? 4 : 5}</p>
                 <p><span style={{ color: 'var(--text-muted)' }}>Meta Ads:</span> {form.meta_ad_account_id ? 'Connected' : 'Not connected'}</p>
               </div>
             </>

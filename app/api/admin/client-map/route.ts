@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { geocodeAddress, normalizeAddress } from '@/lib/geocode';
+import { type Side, parseSide } from '@/lib/side';
 import type { MapClient } from '@/types';
 
 // Backs the Client Tracker's "Map" tab. GET never calls the geocoder — it reports
@@ -64,8 +65,9 @@ function toClient(r: DbRow): MapClient {
   return { ...base, status: r.loc_status === 'error' ? 'error' : 'not_found', message: r.error };
 }
 
-function allClients(): MapClient[] {
-  return (getDb().prepare(ROWS_SQL + ORDER).all() as DbRow[]).map(toClient);
+// side: only that side's clients (the AV and ALF maps are separate); omitted = everyone.
+function allClients(side?: Side): MapClient[] {
+  return (getDb().prepare(ROWS_SQL + (side ? ' AND c.vertical = ?' : '') + ORDER).all(...(side ? [side] : [])) as DbRow[]).map(toClient);
 }
 
 function oneClient(id: number): MapClient | null {
@@ -110,9 +112,9 @@ async function isAdmin(): Promise<boolean> {
   return !!session && (session.user as any)?.role === 'admin';
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   if (!(await isAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  const clients = allClients();
+  const clients = allClients(parseSide(req.nextUrl.searchParams.get('side')) ?? undefined);
   return NextResponse.json({ clients, pending: clients.filter((c) => c.status === 'pending').length });
 }
 
@@ -124,6 +126,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const db = getDb();
+    const side = parseSide(req.nextUrl.searchParams.get('side')) ?? undefined;
 
     if (body?.id != null) {
       const id = Number(body.id);
@@ -138,13 +141,13 @@ export async function POST(req: NextRequest) {
         db.prepare('UPDATE clients SET address = ? WHERE id = ?').run(normalizeAddress(body.address) || null, id);
       }
       await locateOnce(id);
-      return NextResponse.json({ clients: [oneClient(id)].filter(Boolean), remaining: allClients().filter((c) => c.status === 'pending').length });
+      return NextResponse.json({ clients: [oneClient(id)].filter(Boolean), remaining: allClients(side).filter((c) => c.status === 'pending').length });
     }
 
-    const batch = allClients().filter((c) => c.status === 'pending' && !inFlight.has(c.id)).slice(0, BATCH_SIZE);
+    const batch = allClients(side).filter((c) => c.status === 'pending' && !inFlight.has(c.id)).slice(0, BATCH_SIZE);
     for (const c of batch) await locateOnce(c.id);
     const updated = batch.map((c) => oneClient(c.id)).filter(Boolean);
-    return NextResponse.json({ clients: updated, remaining: allClients().filter((c) => c.status === 'pending').length });
+    return NextResponse.json({ clients: updated, remaining: allClients(side).filter((c) => c.status === 'pending').length });
   } catch (e: any) {
     console.error(`[map] ${e?.message ?? e}`);
     return NextResponse.json({ error: e?.message ?? 'Something went wrong' }, { status: 500 });

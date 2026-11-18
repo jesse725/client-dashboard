@@ -6,6 +6,7 @@
 // Never SELECT * from `clients` here — that row carries API keys and tokens.
 
 import { getDb } from '@/lib/db';
+import type { Side } from '@/lib/side';
 import { StageKey, STAGE_KEYS } from './stages';
 import {
   DEFAULT_SETTINGS, TrackerSettings, SettingsPatch, applySettingsPatch, normalizeStandards,
@@ -25,6 +26,8 @@ export interface ClientRef {
 // Credentials + onboarding stage ids for the sync. The key never leaves the
 // server-side sync path; nothing in store.ts returns this type.
 export interface SyncClient extends ClientRef {
+  // Which side of Client Success the client is on — decides the stage-name vocabulary used for suggestions
+  vertical: Side;
   ghlApiKey: string | null;
   stageLeads: string | null;
   stageContacted: string | null;
@@ -212,10 +215,11 @@ export function inTransaction<T>(fn: () => T): T {
 }
 
 // ── Clients ──────────────────────────────────────────────────────────────────
-export function listClientRefs(): ClientRef[] {
+// side: only that side's clients (AV or ALF — see lib/side.ts); omitted = everyone.
+export function listClientRefs(side?: Side): ClientRef[] {
   return (getDb()
-    .prepare(`SELECT ${CLIENT_REF_COLS} FROM clients WHERE onboard_status != 'pending' ORDER BY name COLLATE NOCASE`)
-    .all() as Raw[]).map(toClientRef);
+    .prepare(`SELECT ${CLIENT_REF_COLS} FROM clients WHERE onboard_status != 'pending'${side ? ' AND vertical = ?' : ''} ORDER BY name COLLATE NOCASE`)
+    .all(...(side ? [side] : [])) as Raw[]).map(toClientRef);
 }
 
 export function getClientRef(clientId: number): ClientRef | null {
@@ -224,20 +228,21 @@ export function getClientRef(clientId: number): ClientRef | null {
 }
 
 // Clients the timer syncs: real customers, not churned.
-export function listSyncCohortIds(): number[] {
+export function listSyncCohortIds(side?: Side): number[] {
   return (getDb()
-    .prepare(`SELECT id FROM clients WHERE onboard_status != 'pending' AND client_status != 'Churned' ORDER BY id`)
-    .all() as Raw[]).map((r) => r.id);
+    .prepare(`SELECT id FROM clients WHERE onboard_status != 'pending' AND client_status != 'Churned'${side ? ' AND vertical = ?' : ''} ORDER BY id`)
+    .all(...(side ? [side] : [])) as Raw[]).map((r) => r.id);
 }
 
 export function getSyncClient(clientId: number): SyncClient | null {
   const r = getDb().prepare(
-    `SELECT ${CLIENT_REF_COLS}, ghl_api_key, stage_leads, stage_contacted, stage_unqualified, stage_phone, stage_inhome
+    `SELECT ${CLIENT_REF_COLS}, vertical, ghl_api_key, stage_leads, stage_contacted, stage_unqualified, stage_phone, stage_inhome
      FROM clients WHERE id = ?`,
   ).get(clientId) as Raw | undefined;
   if (!r) return null;
   return {
     ...toClientRef(r),
+    vertical: r.vertical === 'alf' ? 'alf' : 'av',
     ghlApiKey: r.ghl_api_key ?? null,
     stageLeads: r.stage_leads ?? null,
     stageContacted: r.stage_contacted ?? null,
@@ -608,6 +613,8 @@ export function countEvents(): number {
 // ── Queries for the UI ───────────────────────────────────────────────────────
 export interface LeadQuery {
   clientId?: number;
+  // Only this side's clients (AV or ALF).
+  side?: Side;
   // A canonical stage, or 'unmapped'.
   stage?: StageKey | 'unmapped';
   // Exact source; the sentinel NO_SOURCE matches leads with none.
@@ -654,6 +661,7 @@ export function buildWhere(
   const params: (string | number)[] = [];
 
   if (q.clientId !== undefined) { parts.push('l.client_id = ?'); params.push(q.clientId); }
+  if (q.side !== undefined) { parts.push('c.vertical = ?'); params.push(q.side); }
   if (!opts.ignoreStage && q.stage !== undefined) {
     if (q.stage === 'unmapped') parts.push('l.current_stage IS NULL');
     else { parts.push('l.current_stage = ?'); params.push(q.stage); }
@@ -741,10 +749,14 @@ export function stageSummary(q: LeadQuery, nowIso: string): Record<StageKey | 'u
   return out;
 }
 
-export function distinctSources(clientId?: number): { sources: string[]; hasNone: boolean } {
+export function distinctSources(clientId?: number, side?: Side): { sources: string[]; hasNone: boolean } {
   const rows = (clientId !== undefined
     ? getDb().prepare(`SELECT DISTINCT source FROM tracker_leads WHERE removed_at IS NULL AND client_id = ?`).all(clientId)
-    : getDb().prepare(`SELECT DISTINCT source FROM tracker_leads WHERE removed_at IS NULL`).all()) as Raw[];
+    : side
+      ? getDb().prepare(
+          `SELECT DISTINCT l.source AS source FROM tracker_leads l JOIN clients c ON c.id = l.client_id
+           WHERE l.removed_at IS NULL AND c.vertical = ?`).all(side)
+      : getDb().prepare(`SELECT DISTINCT source FROM tracker_leads WHERE removed_at IS NULL`).all()) as Raw[];
   const sources = rows.map((r) => r.source as string | null).filter((s): s is string => !!s).sort((a, b) => a.localeCompare(b));
   return { sources, hasNone: rows.some((r) => r.source === null) };
 }

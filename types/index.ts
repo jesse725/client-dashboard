@@ -2,6 +2,9 @@ export interface Client {
   id: number;
   name: string;
   slug: string;
+  // Which side of Client Success this client is on — 'av' or 'alf' (see lib/side.ts).
+  // Optional only so older fixtures still type-check; anything but 'alf' means AV.
+  vertical?: 'av' | 'alf';
   logo_url: string | null;
   ghl_api_key: string | null;
   ghl_location_id: string | null;
@@ -157,7 +160,10 @@ export interface PipelineStats {
   unqualified: number;
   phone: number;
   inhome: number;
-  noShow: number; // currently sitting in a "no-show" stage — a subset of `phone`
+  // currently sitting in a "no-show" stage — a subset of `phone`. On the ALF side, where `phone`
+  // and `inhome` both hold the number of tours, it is the tours sitting in a No-Show or
+  // Rescheduled stage.
+  noShow: number;
 }
 
 export interface DashboardMetrics {

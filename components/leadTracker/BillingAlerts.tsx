@@ -9,22 +9,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import type { AlertsResponse, BillingAlertDto } from '@/lib/leadTracker/types';
+import type { Side } from '@/lib/side';
 import { api, fmtAgo, fmtDate } from './ui';
 
 const POLL_MS = 5 * 60_000;
 
-function useAlerts() {
+// side: only that side's clients (AV or ALF); omitted = everyone.
+function useAlerts(side?: Side) {
   const [data, setData] = useState<AlertsResponse | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    api<AlertsResponse>('/api/tracker/alerts')
+    api<AlertsResponse>(`/api/tracker/alerts${side ? `?side=${side}` : ''}`)
       .then((d) => { if (!cancelled) setData(d); })
       // An alerts failure must never break the page it sits on.
       .catch(() => { /* nothing to show */ });
     return () => { cancelled = true; };
-  }, [tick]);
+  }, [tick, side]);
 
   // The server re-checks Meta every 30 minutes; re-reading the stored answer
   // every few minutes is enough to see it change while a page stays open.
@@ -57,19 +59,21 @@ export function BillingBadge({ alert }: { alert: BillingAlertDto | undefined }) 
 }
 
 export default function BillingAlerts({
-  variant, footer,
+  variant, footer, side,
 }: {
+  // Only this side's clients (AV or ALF); omitted = everyone.
+  side?: Side;
   // banner: only shown when there is something wrong. panel: also says "all clear".
   variant: 'banner' | 'panel';
   footer?: React.ReactNode;
 }) {
-  const { data, setData } = useAlerts();
+  const { data, setData } = useAlerts(side);
   const [checking, setChecking] = useState(false);
 
   async function recheck() {
     setChecking(true);
     try {
-      setData(await api<AlertsResponse>('/api/tracker/alerts', { method: 'POST', body: JSON.stringify({ refresh: true }) }));
+      setData(await api<AlertsResponse>('/api/tracker/alerts', { method: 'POST', body: JSON.stringify({ refresh: true, side }) }));
     } catch { /* the previous answer stays on screen */ } finally {
       setChecking(false);
     }

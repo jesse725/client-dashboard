@@ -21,7 +21,7 @@ import { sanitizeError } from './sanitize';
 import {
   DEFAULT_GHL_APP_BASE_URL, SettingsPatch, TrackerSettings, validateSettingsPatch,
 } from './settings';
-import { CALL_PRIORITY, STAGE_KEYS, StageKey, STAGE_LABELS, isStageKey } from './stages';
+import { CALL_PRIORITY, STAGE_KEYS, StageKey, isStageKey, stageLabelsFor } from './stages';
 import { runtime } from './state';
 import { startBackgroundCycle } from './scheduler';
 import { liveStageCounts, refreshClientStages, syncClient } from './sync';
@@ -32,6 +32,7 @@ import type {
 } from './types';
 import type { GhlSourceDeps } from './ghlSource';
 import { mapLimit } from './pool';
+import { Side, parseSide } from '@/lib/side';
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
@@ -57,7 +58,8 @@ function group<T extends { clientId: number }>(rows: T[]): Map<number, T[]> {
 }
 
 // ── Overview ─────────────────────────────────────────────────────────────────
-export function getOverview(actor: TrackerActor | null, windowDays: number = DEFAULT_WINDOW, nowMs: number = Date.now()): OverviewResponse {
+// side: only that side's clients (AV or ALF); omitted = everyone.
+export function getOverview(actor: TrackerActor | null, windowDays: number = DEFAULT_WINDOW, nowMs: number = Date.now(), side?: Side): OverviewResponse {
   assertView(actor);
   const days = (WINDOW_OPTIONS as readonly number[]).includes(windowDays) ? windowDays : DEFAULT_WINDOW;
   const nowIso = iso(nowMs);
@@ -65,7 +67,7 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
   const windowStartIso = iso(nowMs - days * DAY_MS);
   const recentStartIso = iso(nowMs - settings.noRecentLeadsDays * DAY_MS);
 
-  const clients = repo.listClientRefs();
+  const clients = repo.listClientRefs(side);
   const states = repo.listClientStates();
   const windowLeads = group(repo.leadsCreatedSince(windowStartIso));
   const recent = repo.recentLeadCounts(recentStartIso);
@@ -181,6 +183,8 @@ export function getOverview(actor: TrackerActor | null, windowDays: number = DEF
 // ── Lead pool ────────────────────────────────────────────────────────────────
 export interface LeadsParams {
   clientId?: number;
+  // Only this side's clients (AV or ALF).
+  side?: Side;
   stage?: StageKey | 'unmapped';
   source?: string;
   // YYYY-MM-DD, inclusive, in the tracker's configured timezone.
@@ -203,6 +207,12 @@ export function parseLeadsParams(sp: URLSearchParams): LeadsParams {
   if (client) {
     if (!/^\d+$/.test(client)) throw new TrackerInputError('client must be a client id.');
     p.clientId = Number(client);
+  }
+  const sideParam = sp.get('side');
+  if (sideParam) {
+    const side = parseSide(sideParam);
+    if (!side) throw new TrackerInputError('side must be av or alf.');
+    p.side = side;
   }
   const stage = sp.get('stage');
   if (stage) {
@@ -251,6 +261,7 @@ export function parseLeadsParams(sp: URLSearchParams): LeadsParams {
 function toQuery(p: LeadsParams, tz: string): LeadQuery {
   const q: LeadQuery = {};
   if (p.clientId !== undefined) q.clientId = p.clientId;
+  if (p.side) q.side = p.side;
   if (p.stage) q.stage = p.stage;
   if (p.source) q.source = p.source;
   if (p.q) q.q = p.q;
@@ -320,7 +331,7 @@ export function listLeadsPage(actor: TrackerActor | null, params: LeadsParams, n
     offset: (page - 1) * pageSize,
     priorityOrder: priorityOrder(settings),
   });
-  const src = repo.distinctSources(params.clientId);
+  const src = repo.distinctSources(params.clientId, params.side);
 
   return {
     viewer: { level: actor.level },
@@ -332,7 +343,7 @@ export function listLeadsPage(actor: TrackerActor | null, params: LeadsParams, n
     stageSummary: repo.stageSummary(q, nowIso),
     sources: src.sources,
     hasNoSource: src.hasNone,
-    clients: repo.listClientRefs().map((c) => ({ id: c.id, name: c.name })),
+    clients: repo.listClientRefs(params.side).map((c) => ({ id: c.id, name: c.name })),
   };
 }
 
@@ -379,6 +390,7 @@ export function exportLeadsCsv(actor: TrackerActor | null, params: LeadsParams, 
     priorityOrder: priorityOrder(settings),
   });
   const base = settings.ghlAppBaseUrl || DEFAULT_GHL_APP_BASE_URL;
+  const labels = stageLabelsFor(params.side);
   const out: unknown[][] = [[
     'Contact', 'Client', 'Stage', 'GHL stage', 'GHL status', 'Hours in stage', 'Stage changed', 'Source',
     'Created', 'Appointment', 'Call-back due', 'Overdue', 'GHL link',
@@ -388,7 +400,7 @@ export function exportLeadsCsv(actor: TrackerActor | null, params: LeadsParams, 
     out.push([
       d.contactName,
       d.clientName,
-      d.stage ? STAGE_LABELS[d.stage] : 'Unmapped',
+      d.stage ? labels[d.stage] : 'Unmapped',
       d.ghlStageName ?? '',
       d.ghlStatus ?? '',
       Math.round(((nowMs - Date.parse(d.stageChangedAt)) / 3_600_000) * 10) / 10,
@@ -600,13 +612,13 @@ const toAlertDto = (a: BillingAlert): BillingAlertDto => ({
   detail: a.detail, since: a.since, checkedAt: a.checkedAt, checkError: a.checkError,
 });
 
-export function getAlerts(actor: TrackerActor | null, nowMs: number = Date.now()): AlertsResponse {
+export function getAlerts(actor: TrackerActor | null, nowMs: number = Date.now(), side?: Side): AlertsResponse {
   assertView(actor);
-  const summary = billingMonitorSummary();
+  const summary = billingMonitorSummary(side);
   return {
     viewer: { level: actor.level },
     asOf: iso(nowMs),
-    alerts: listBillingAlerts().map(toAlertDto),
+    alerts: listBillingAlerts(side).map(toAlertDto),
     monitored: summary.monitored,
     lastCheckedAt: summary.lastCheckedAt,
   };
@@ -616,12 +628,12 @@ export function getAlerts(actor: TrackerActor | null, nowMs: number = Date.now()
 // for the next 30-minute pass to see the flag clear. At most one pass a minute.
 const RECHECK_COOLDOWN_MS = 60_000;
 
-export async function recheckAlerts(actor: TrackerActor | null, deps: BillingDeps = defaultBillingDeps): Promise<AlertsResponse> {
+export async function recheckAlerts(actor: TrackerActor | null, deps: BillingDeps = defaultBillingDeps, side?: Side): Promise<AlertsResponse> {
   assertView(actor);
   const rt = billingRuntime();
   const recent = rt.lastPassAt !== null && deps.now() - rt.lastPassAt < RECHECK_COOLDOWN_MS;
   if (!rt.running && !recent) await runBillingPass(deps);
-  return getAlerts(actor, deps.now());
+  return getAlerts(actor, deps.now(), side);
 }
 
 // ── Set up every client in one go (admin) ───────────────────────────────────
@@ -633,27 +645,27 @@ export async function recheckAlerts(actor: TrackerActor | null, deps: BillingDep
 // no suggestion is left for a person. previewSetup shows exactly what would
 // happen; nothing is applied until runSetup is called.
 
-function setupCandidates(): { id: number; name: string; stages: ReturnType<typeof repo.listStageMap> }[] {
-  const names = new Map(repo.listClientRefs().map((c) => [c.id, c.name]));
-  return repo.listSyncCohortIds().map((id) => ({
+function setupCandidates(side?: Side): { id: number; name: string; stages: ReturnType<typeof repo.listStageMap> }[] {
+  const names = new Map(repo.listClientRefs(side).map((c) => [c.id, c.name]));
+  return repo.listSyncCohortIds(side).map((id) => ({
     id,
     name: names.get(id) ?? `Client #${id}`,
     stages: repo.listStageMap(id).filter((st) => st.active),
   }));
 }
 
-export function previewSetup(actor: TrackerActor | null): SetupPreview {
+export function previewSetup(actor: TrackerActor | null, side?: Side): SetupPreview {
   assertAdmin(actor);
   const groups = new Map<string, SetupGroup>();
   const noStagesYet: { id: number; name: string }[] = [];
   let clientsToSetUp = 0, stagesToMap = 0, stagesNeedingChoice = 0;
 
-  for (const c of setupCandidates()) {
+  for (const c of setupCandidates(side)) {
     if (c.stages.length === 0) { noStagesYet.push({ id: c.id, name: c.name }); continue; }
     const unmapped = c.stages.filter((st) => st.canonicalStage === null);
     if (unmapped.length === 0) continue;
 
-    const willMap = unmapped.filter((st) => st.suggestedStage).map((st) => ({ stage: st.name, as: STAGE_LABELS[st.suggestedStage as StageKey] }));
+    const willMap = unmapped.filter((st) => st.suggestedStage).map((st) => ({ stage: st.name, as: stageLabelsFor(side)[st.suggestedStage as StageKey] }));
     const needsChoice = unmapped.filter((st) => !st.suggestedStage).map((st) => st.name);
     clientsToSetUp++;
     stagesToMap += willMap.length;
@@ -671,13 +683,13 @@ export function previewSetup(actor: TrackerActor | null): SetupPreview {
   };
 }
 
-export async function runSetup(actor: TrackerActor | null, nowMs: number = Date.now(), deps?: GhlSourceDeps): Promise<SetupResult> {
+export async function runSetup(actor: TrackerActor | null, nowMs: number = Date.now(), deps?: GhlSourceDeps, side?: Side): Promise<SetupResult> {
   assertAdmin(actor);
   const nowIso = iso(nowMs);
   const out: SetupResult = { mapped: [], needsChoice: [], errors: [], syncStarted: false };
 
   // Clients with no stage list yet need it fetched first (a read from GHL).
-  const candidates = setupCandidates();
+  const candidates = setupCandidates(side);
   await mapLimit(candidates, 3, async (c) => {
     if (c.stages.length > 0) return;
     try {
@@ -687,7 +699,7 @@ export async function runSetup(actor: TrackerActor | null, nowMs: number = Date.
     }
   });
 
-  for (const c of setupCandidates()) {
+  for (const c of setupCandidates(side)) {
     if (out.errors.some((e) => e.clientId === c.id)) continue;
     const unmapped = c.stages.filter((st) => st.canonicalStage === null);
     const assignments = unmapped

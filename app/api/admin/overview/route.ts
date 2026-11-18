@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions, canViewFinancials } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { liveForClients, type OverviewClient } from '@/lib/overviewLive';
+import { parseSide } from '@/lib/side';
 
 export async function GET(req: Request) {
   const startedAt = Date.now();
@@ -14,6 +15,10 @@ export async function GET(req: Request) {
   const showFinancials = canViewFinancials(user.email);
 
   const db = getDb();
+  // ?side=av|alf: only that side's clients. The two sides of Client Success are separate views
+  // of the same clients table, and filtering here (not in the page) also means a side never
+  // spends GoHighLevel or Meta calls on the other side's clients.
+  const side = parseSide(new URL(req.url).searchParams.get('side'));
 
   const clients = db.prepare(`
     SELECT
@@ -33,10 +38,10 @@ export async function GET(req: Request) {
        ORDER BY cn.id DESC LIMIT 1)                                              AS latest_sentiment
     FROM clients c
     LEFT JOIN quotes q ON q.client_id = c.id
-    WHERE c.onboard_status != 'pending'
+    WHERE c.onboard_status != 'pending'${side ? ' AND c.vertical = ?' : ''}
     GROUP BY c.id
     ORDER BY c.start_date DESC
-  `).all() as any[];
+  `).all(...(side ? [side] : [])) as any[];
 
   // The live GHL leads/in-home counts and ad spend (Meta > manual > estimate) — the
   // same priority logic the individual client dashboard uses — come from

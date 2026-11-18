@@ -7,6 +7,7 @@
 //      picked by hand;
 //   2. the stage's NAME, matched against keyword rules.
 
+import type { Side } from '@/lib/side';
 import { StageKey } from './stages';
 
 // First match wins, so order matters: "Dead leads (5+ calls no response)" must
@@ -29,7 +30,24 @@ const NAME_RULES: [RegExp, StageKey][] = [
   [/\b(new|incoming|fresh|hot|uncontacted)\b|^\s*leads?\b/i, 'new'],
 ];
 
-export function suggestByName(name: string): StageKey | null {
+// An ALF facility's pipeline says "tour" where AV's says in-home / quoted: Tour Booked, Toured,
+// Tour No-Show, Moved In… These are tried first for an ALF client and only add to the rules above
+// (everything else — New Lead, Contacted, Attempt 1, Dead — is named the same on both sides).
+// Same rule as everywhere: the first match wins, and a suggestion is only ever a suggestion.
+const ALF_NAME_RULES: [RegExp, StageKey][] = [
+  [/no[\s-]?show/i, 'no_show'],
+  [/re[\s-]?sched/i, 'rescheduled'],
+  [/deposit|application/i, 'deposit_paid'],
+  [/\b(did(n'?t| not) (move|sign)|decided against|chose (another|a different)|went (elsewhere|with another))\b/i, 'didnt_close'],
+  [/\b(moved[\s-]?in|move[\s-]?in|admitted)\b/i, 'won'],
+  // "No Tour", "Never toured", "Tour declined" — before the plain word "tour" can make it Booked
+  [/\b(no[\s-]?tours?|never toured|tours? (declined|cancel+ed)|cancel+ed tours?)\b/i, 'dead'],
+  [/\b(toured|tours? (completed?|done|held|attended)|completed tours?|post[\s-]?tour|tour follow[\s-]?up)\b/i, 'showed'],
+  [/\btours?\b/i, 'booked'],
+];
+
+export function suggestByName(name: string, side: Side = 'av'): StageKey | null {
+  if (side === 'alf') for (const [re, stage] of ALF_NAME_RULES) if (re.test(name)) return stage;
   for (const [re, stage] of NAME_RULES) if (re.test(name)) return stage;
   return null;
 }
@@ -61,9 +79,10 @@ function fromOnboarding(ids: OnboardingStageIds): Map<string, StageKey> {
 export function suggestStages(
   stages: { id: string; name: string }[],
   onboarding: OnboardingStageIds,
+  side: Side = 'av',
 ): Map<string, StageKey | null> {
   const known = fromOnboarding(onboarding);
   const out = new Map<string, StageKey | null>();
-  for (const s of stages) out.set(s.id, known.get(s.id) ?? suggestByName(s.name));
+  for (const s of stages) out.set(s.id, known.get(s.id) ?? suggestByName(s.name, side));
   return out;
 }

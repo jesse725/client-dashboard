@@ -121,7 +121,7 @@ async function runSync(clientId: number, trigger: SyncTrigger, deps: GhlSourceDe
         suggestStages(stages, {
           stage_leads: client.stageLeads, stage_contacted: client.stageContacted,
           stage_unqualified: client.stageUnqualified, stage_phone: client.stagePhone, stage_inhome: client.stageInhome,
-        }),
+        }, client.vertical),
       );
       return applyOpportunities({
         clientId,
@@ -219,7 +219,7 @@ export async function refreshClientStages(clientId: number, deps: GhlSourceDeps 
       suggestStages(stages, {
         stage_leads: client.stageLeads, stage_contacted: client.stageContacted,
         stage_unqualified: client.stageUnqualified, stage_phone: client.stagePhone, stage_inhome: client.stageInhome,
-      }),
+      }, client.vertical),
     );
     repo.touchStagesFetched(clientId, iso(deps.now()));
   });

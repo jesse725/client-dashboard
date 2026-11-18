@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions, canViewFinancials } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { cleanMetaToken, normalizeAdAccountId } from '@/lib/meta';
+import { isSide } from '@/lib/side';
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -51,7 +52,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     'start_date', 'meta_access_token', 'meta_ad_account_id', 'next_checkin',
     'date_launched', 'date_billed', 'rebilling_date', 'ad_account_url',
     'contact_name', 'contact_email', 'contact_phone', 'address', 'ein', 'target_locations', 'website_url',
+    'vertical',
   ];
+
+  // Which side of Client Success the client is on: AV or ALF, nothing else.
+  if ('vertical' in body && !isSide(body.vertical)) {
+    return NextResponse.json({ error: 'vertical must be "av" or "alf".' }, { status: 400 });
+  }
 
   // Non-Jesse admins can't see the retainer, so they shouldn't be able to
   // blind-edit it either

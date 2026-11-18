@@ -3,11 +3,12 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { adAccountLink } from '@/lib/adAccountLink';
+import { parseSide } from '@/lib/side';
 
 // One row per active client: health/date/action from their most recent
 // LOCKED review on a SUBMITTED log (a draft-in-progress doesn't count as
 // reviewed yet) — plus the counts the owner view's summary strip needs.
-export async function GET() {
+export async function GET(req: Request) {
   const session = await getServerSession(authOptions);
   const user = session?.user as any;
   if (!session || user?.role !== 'admin') {
@@ -15,9 +16,11 @@ export async function GET() {
   }
 
   const db = getDb();
+  // ?side=av|alf: only that side's clients (the two sides of Client Success)
+  const side = parseSide(new URL(req.url).searchParams.get('side'));
   const activeClients = db.prepare(
-    `SELECT id, name, ad_account_url, meta_ad_account_id FROM clients WHERE onboard_status = 'active' AND client_status != 'Churned' ORDER BY name`
-  ).all() as { id: number; name: string; ad_account_url: string | null; meta_ad_account_id: string | null }[];
+    `SELECT id, name, ad_account_url, meta_ad_account_id FROM clients WHERE onboard_status = 'active' AND client_status != 'Churned'${side ? ' AND vertical = ?' : ''} ORDER BY name`
+  ).all(...(side ? [side] : [])) as { id: number; name: string; ad_account_url: string | null; meta_ad_account_id: string | null }[];
 
   const rows = activeClients.map((c) => {
     const link = adAccountLink(c);

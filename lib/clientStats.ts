@@ -2,6 +2,7 @@ import { getDb } from './db';
 import { computeStageBreakdown, describeMissingGhlConfig, fetchLocationPipelines, readPipelineOpps, resolveApiKey, type PipelineOppsRead } from './ghl';
 import { cleanMetaToken, fetchMetaAdStats, metaErrorMessage, metaWindow, normalizeAdAccountId, type MetaAdStats } from './meta';
 import { ageLabel, cachedMeta, type Cached } from './metaCache';
+import { sideOf } from './side';
 import { Client } from '@/types';
 
 // Where the ad-spend figure actually came from. Only 'meta' is a live number —
@@ -73,7 +74,7 @@ export async function getLiveClientStats(client: Client, agencyGhlKey: string, o
         unqualified: client.stage_unqualified ?? undefined,
         phone: client.stage_phone ?? undefined,
         inhome: client.stage_inhome ?? undefined,
-      });
+      }, sideOf(client));
       leads = pipeline.leads ?? 0;
       inhome = pipeline.inhome ?? 0;
       contacted = pipeline.contacted ?? 0;

@@ -17,6 +17,7 @@
 
 import { getDb } from './db';
 import { mapLimit } from './leadTracker/pool';
+import type { Side } from './side';
 import {
   MetaAccountBilling, MetaApiError, cleanMetaToken, fetchMetaAccountBilling, looksLikeAdAccountId,
   metaErrorMessage, normalizeAdAccountId,
@@ -205,13 +206,14 @@ function recordFailure(clientId: number, message: string, nowIso: string): void 
   }
 }
 
-export function listBillingAlerts(): BillingAlert[] {
+// side: only that side's clients (AV or ALF — see lib/side.ts); omitted = everyone.
+export function listBillingAlerts(side?: Side): BillingAlert[] {
   const rows = getDb().prepare(
     `SELECT s.client_id, c.name AS client_name, s.kind, s.severity, s.code, s.headline, s.detail,
             s.issue_since, s.checked_at, s.check_error
      FROM meta_account_state s JOIN clients c ON c.id = s.client_id
-     WHERE s.kind IS NOT NULL AND c.onboard_status != 'pending' AND c.client_status != 'Churned'`,
-  ).all() as {
+     WHERE s.kind IS NOT NULL AND c.onboard_status != 'pending' AND c.client_status != 'Churned'${side ? ' AND c.vertical = ?' : ''}`,
+  ).all(...(side ? [side] : [])) as {
     client_id: number; client_name: string; kind: BillingKind; severity: BillingSeverity; code: string;
     headline: string; detail: string; issue_since: string | null; checked_at: string; check_error: string | null;
   }[];
@@ -232,12 +234,12 @@ export function billingAlertsByClient(): Map<number, BillingAlert> {
   return new Map(listBillingAlerts().map((a) => [a.clientId, a]));
 }
 
-export function billingMonitorSummary(): { monitored: number; lastCheckedAt: string | null } {
+export function billingMonitorSummary(side?: Side): { monitored: number; lastCheckedAt: string | null } {
   const r = getDb().prepare(
     `SELECT COUNT(*) AS n, MAX(s.checked_at) AS last
      FROM meta_account_state s JOIN clients c ON c.id = s.client_id
-     WHERE c.onboard_status != 'pending' AND c.client_status != 'Churned'`,
-  ).get() as { n: number; last: string | null };
+     WHERE c.onboard_status != 'pending' AND c.client_status != 'Churned'${side ? ' AND c.vertical = ?' : ''}`,
+  ).get(...(side ? [side] : [])) as { n: number; last: string | null };
   return { monitored: r.n, lastCheckedAt: r.last };
 }
 

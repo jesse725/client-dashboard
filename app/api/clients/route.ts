@@ -4,6 +4,7 @@ import { authOptions, canViewFinancials } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { cleanMetaToken, normalizeAdAccountId } from '@/lib/meta';
 import { fetchLocationPipelines } from '@/lib/ghl';
+import { detectTourStage, isSide } from '@/lib/side';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
@@ -36,6 +37,12 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const db = getDb();
 
+  // Which side of Client Success: AV (in-home estimates) unless it says ALF (tours).
+  if (body.vertical != null && !isSide(body.vertical)) {
+    return NextResponse.json({ error: 'vertical must be "av" or "alf".' }, { status: 400 });
+  }
+  const vertical = isSide(body.vertical) ? body.vertical : 'av';
+
   // Generate unique slug
   const base = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   let slug = base;
@@ -65,10 +72,14 @@ export async function POST(req: NextRequest) {
           const n = s.name.toLowerCase();
           if (!stageLeads && (n.includes('new lead') || n.includes('new prospect') || n === 'lead')) stageLeads = s.id;
           if (!stageContacted && (n.includes('contact') || n.includes('respond'))) stageContacted = s.id;
-          if (!stagePhone && (n.includes('phone') || n.includes('call') || n.includes('discovery'))) stagePhone = s.id;
-          if (!stageInhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) stageInhome = s.id;
+          if (vertical === 'av') {
+            if (!stagePhone && (n.includes('phone') || n.includes('call') || n.includes('discovery'))) stagePhone = s.id;
+            if (!stageInhome && (n.includes('home') || n.includes('in person') || n.includes('quote') || n.includes('site'))) stageInhome = s.id;
+          }
           if (!stageUnqualified && (n.includes('unqualified') || n.includes('disqualified') || n.includes('not a fit'))) stageUnqualified = s.id;
         }
+        // A facility's appointment is the tour, which takes the in-home estimate's slot.
+        if (vertical === 'alf' && !stageInhome) stageInhome = detectTourStage(pipeline.stages);
       }
     } catch { /* non-fatal */ }
   }
@@ -83,8 +94,8 @@ export async function POST(req: NextRequest) {
       meta_access_token, meta_ad_account_id,
       contract_url, slack_url,
       start_date, date_launched, date_billed, rebilling_date, next_checkin,
-      share_token, onboard_status
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      share_token, onboard_status, vertical
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(
     body.name, slug, body.logo_url ?? null,
     body.contact_name ?? null, body.contact_email ?? null, body.contact_phone ?? null,
@@ -99,7 +110,7 @@ export async function POST(req: NextRequest) {
     body.start_date ?? new Date().toISOString().slice(0, 10),
     body.date_launched ?? null, body.date_billed ?? null,
     body.rebilling_date ?? null, body.next_checkin ?? null,
-    shareToken, 'active',
+    shareToken, 'active', vertical,
   );
 
   const clientId = result.lastInsertRowid;

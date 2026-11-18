@@ -5,9 +5,8 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowRight, Clock, ExternalLink, X } from 'lucide-react';
-import { STAGE_LABELS } from '@/lib/leadTracker/stages';
 import type { LeadDetail } from '@/lib/leadTracker/types';
-import { ErrorNote, Spinner, StageBadge, api, fmtDateTime, fmtDuration } from './ui';
+import { ErrorNote, Spinner, StageBadge, api, fmtDateTime, fmtDuration, useStageLabels } from './ui';
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -22,6 +21,7 @@ const UNIT: Record<string, string> = { minutes: 'minutes', hours: 'hours', busin
 
 // Mounted with key={leadId}, so opening another lead starts from a clean slate.
 export default function LeadDrawer({ leadId, onClose }: { leadId: number; onClose: () => void }) {
+  const STAGE_LABELS = useStageLabels();
   const [lead, setLead] = useState<LeadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 

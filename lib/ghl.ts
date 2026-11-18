@@ -1,4 +1,5 @@
 import { PipelineStats } from '@/types';
+import { NO_TOUR, type Side } from './side';
 
 // GHL v2 API (supports pit-... Private Integration Tokens)
 // Exported for the Lead Tracker's own (strict, retrying) fetcher in
@@ -250,18 +251,69 @@ function stageIsNoShow(name: string): boolean {
   return n.includes('no-show') || n.includes('no show');
 }
 
+// ── ALF (assisted living / memory care): the tour ───────────────────────────
+// A facility's one booked appointment is the tour — it takes the place of the in-home
+// estimate. Like the AV rules above these go by the stage's NAME, because a lead moves on
+// (Toured → Deposit → Moved in) and the question is whether it ever reached a tour.
+//
+// (A stage that says no tour happened — "No Tour", "Never toured" — is not one: see NO_TOUR.)
+export function stageImpliesTourBooked(name: string): boolean {
+  const n = name.toLowerCase();
+  if (NO_TOUR.test(n)) return false;
+  return n.includes('tour')
+    // a lead can only get this far after a tour was booked
+    || /\bmove[\s-]?in\b|\bmoved[\s-]?in\b|\bmovein\b/.test(n)
+    || n.includes('deposit')
+    // a no-show or a reschedule is, by definition, a booked tour
+    || /no[\s-]?show/.test(n) || n.includes('resched')
+    || /\bshowed\b|show(ed)? up|\battended\b/.test(n);
+}
+
+// "Marked as not having happened": a booked tour counts as completed unless its lead is
+// CURRENTLY sitting in a No-Show or Rescheduled stage. (AV's rule is the same minus the
+// reschedule: a rescheduled in-home appointment is "not a no-show any more".)
+export function stageIsTourNotCompleted(name: string): boolean {
+  const n = name.toLowerCase();
+  return /no[\s-]?show/.test(n) || n.includes('resched');
+}
+
 // The actual stage-counting logic, pulled out of fetchGHLPipelineStats so it
 // can run against an arbitrary (e.g. date-windowed) subset of opportunities —
 // the Activity Log's 3/7/30-day snapshots need the exact same phone/inhome/
 // no-show classification this file already maintains, not a second copy that
 // could quietly drift from it.
+//
+// side 'alf' counts TOURS where AV counts appointments: `phone` and `inhome` both come
+// back as the number of leads that ever reached a tour (every figure built on "appointments"
+// — Contact %, shows, cost per appointment — then speaks about tours without knowing it),
+// and `noShow` is how many of those currently sit in a No-Show or Rescheduled stage. A
+// facility's call-booked slot (`stageIds.phone`) is deliberately not used.
 export function computeStageBreakdown(
   opps: { pipelineStageId: string }[],
   stages: GHLStage[],
-  stageIds: { leads?: string; contacted?: string; unqualified?: string; phone?: string; inhome?: string }
+  stageIds: { leads?: string; contacted?: string; unqualified?: string; phone?: string; inhome?: string },
+  side: Side = 'av'
 ): PipelineStats {
   const count = (stageId?: string) =>
     stageId ? opps.filter((o) => o.pipelineStageId === stageId).length : 0;
+
+  if (side === 'alf') {
+    const tourStageIds = new Set(
+      [stageIds.inhome, ...stages.filter((s) => stageImpliesTourBooked(s.name)).map((s) => s.id)]
+        .filter((id): id is string => !!id)
+    );
+    const notCompletedIds = new Set(stages.filter((s) => stageIsTourNotCompleted(s.name)).map((s) => s.id));
+    const tours = opps.filter((o) => tourStageIds.has(o.pipelineStageId)).length;
+    return {
+      leads: opps.length,
+      contacted: count(stageIds.contacted),
+      unqualified: count(stageIds.unqualified),
+      phone: tours,
+      inhome: tours,
+      // Only a lead that is also counted as a tour can be a tour that didn't happen.
+      noShow: opps.filter((o) => tourStageIds.has(o.pipelineStageId) && notCompletedIds.has(o.pipelineStageId)).length,
+    };
+  }
 
   // phone/inhome mean "this milestone was ever reached", not "still sitting
   // there right now" — GHL moves an opportunity's current stage forward as
@@ -306,14 +358,16 @@ export async function fetchGHLPipelineStats(
   // strict: throw on a failed GHL call instead of returning zeros — callers
   // that persist the result (the cached lead counts) need to tell "0 leads"
   // apart from "GHL refused us" or they overwrite good data with nothing.
-  opts: { strict?: boolean } = {}
+  // side: which side of Client Success the client is on (AV counts appointments,
+  // ALF counts tours) — see computeStageBreakdown.
+  opts: { strict?: boolean; side?: Side } = {}
 ): Promise<PipelineStats> {
   const [allOpps, pipelines] = await Promise.all([
-    fetchAllOpportunitiesRaw(apiKey, locationId, pipelineId, opts) as Promise<GHLOpportunity[]>,
+    fetchAllOpportunitiesRaw(apiKey, locationId, pipelineId, { strict: opts.strict }) as Promise<GHLOpportunity[]>,
     fetchLocationPipelines(apiKey, locationId),
   ]);
   const stages = pipelines.find((p) => p.id === pipelineId)?.stages ?? [];
-  return computeStageBreakdown(allOpps, stages, stageIds);
+  return computeStageBreakdown(allOpps, stages, stageIds, opts.side ?? 'av');
 }
 
 export interface GHLOpportunityRaw {

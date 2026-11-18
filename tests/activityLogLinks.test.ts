@@ -26,9 +26,9 @@ async function getLog() {
   const { GET } = await import('@/app/api/activity-log/[id]/route');
   return GET(new Request(`http://localhost/api/activity-log/${logId}`), { params: Promise.resolve({ id: String(logId) }) });
 }
-async function getSummary() {
+async function getSummary(query = '') {
   const { GET } = await import('@/app/api/admin/activity-log/management-summary/route');
-  return GET();
+  return GET(new Request(`http://localhost/api/admin/activity-log/management-summary${query}`));
 }
 
 beforeEach(() => {

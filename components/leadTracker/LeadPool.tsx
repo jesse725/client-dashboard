@@ -5,9 +5,10 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Download, RefreshCw, Search, Settings2, X } from 'lucide-react';
-import { CALL_PRIORITY, STAGE_KEYS, STAGE_LABELS, StageKey, UNMAPPED_LABEL, isStageKey } from '@/lib/leadTracker/stages';
+import { CALL_PRIORITY, STAGE_KEYS, StageKey, UNMAPPED_LABEL, isStageKey } from '@/lib/leadTracker/stages';
 import type { LeadDto, LeadsPage } from '@/lib/leadTracker/types';
-import { ErrorNote, RawStageHint, Spinner, StageBadge, StageSummaryBar, api, fmtDate, fmtDateTime, fmtDuration } from './ui';
+import type { Side } from '@/lib/side';
+import { ErrorNote, RawStageHint, Spinner, StageBadge, StageSummaryBar, api, fmtDate, fmtDateTime, fmtDuration, useStageLabels } from './ui';
 
 export interface PoolFilters {
   clientId?: number;
@@ -21,8 +22,9 @@ export interface PoolFilters {
 type SortKey = 'name' | 'client' | 'stage' | 'time_in_stage' | 'source' | 'created' | 'appointment';
 const NO_SOURCE = '__none__';
 
-function filterParams(f: PoolFilters, tab: 'all' | 'needs_call'): URLSearchParams {
+function filterParams(f: PoolFilters, tab: 'all' | 'needs_call', side?: Side): URLSearchParams {
   const p = new URLSearchParams();
+  if (side) p.set('side', side);
   if (f.clientId !== undefined) p.set('client', String(f.clientId));
   if (f.stage) p.set('stage', f.stage);
   if (f.source) p.set('source', f.source);
@@ -34,8 +36,10 @@ function filterParams(f: PoolFilters, tab: 'all' | 'needs_call'): URLSearchParam
 }
 
 export default function LeadPool({
-  isAdmin, filters, onFilters, onOpenLead, refreshKey, syncingId, onSync, onMap,
+  isAdmin, filters, onFilters, onOpenLead, refreshKey, syncingId, onSync, onMap, side,
 }: {
+  // Only this side's clients (AV or ALF); omitted = everyone.
+  side?: Side;
   isAdmin: boolean;
   filters: PoolFilters;
   onFilters: (f: PoolFilters) => void;
@@ -47,6 +51,7 @@ export default function LeadPool({
   onSync: (clientId: number) => void;
   onMap: (clientId: number) => void;
 }) {
+  const STAGE_LABELS = useStageLabels();
   const [tab, setTab] = useState<'all' | 'needs_call'>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'created', dir: 'desc' });
   const [pageSize, setPageSize] = useState(50);
@@ -70,19 +75,19 @@ export default function LeadPool({
 
   // What the screen shows is always the answer to a specific request key; while
   // a newer request is in flight the previous answer stays up, dimmed.
-  const requestKey = JSON.stringify([filters, tab, page, pageSize, sort, refreshKey]);
+  const requestKey = JSON.stringify([filters, tab, page, pageSize, sort, refreshKey, side]);
   const [loaded, setLoaded] = useState<{ key: string; list: LeadsPage; needs: number } | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const p = filterParams(filters, tab);
+    const p = filterParams(filters, tab, side);
     p.set('page', String(page));
     p.set('pageSize', String(pageSize));
     p.set('sort', sort.key);
     p.set('dir', sort.dir);
     // The badge on "Needs a call" counts under every filter except stage.
-    const countParams = filterParams({ ...filters, stage: undefined }, 'needs_call');
+    const countParams = filterParams({ ...filters, stage: undefined }, 'needs_call', side);
     countParams.set('pageSize', '1');
     Promise.all([
       api<LeadsPage>(`/api/tracker/leads?${p.toString()}`),
@@ -107,7 +112,7 @@ export default function LeadPool({
   const set = (patch: Partial<PoolFilters>) => onFilters({ ...filters, ...patch });
   const asOfMs = data ? Date.parse(data.asOf) : 0;
   const lastPage = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  const exportHref = `/api/tracker/export?${filterParams(filters, tab).toString()}`;
+  const exportHref = `/api/tracker/export?${filterParams(filters, tab, side).toString()}`;
   const anyFilter = Object.values(filters).some((v) => v !== undefined && v !== '');
 
   const sortHeader = (key: SortKey, label: string) => {

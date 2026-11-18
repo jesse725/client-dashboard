@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LeafletMap, LayerGroup, Circle, CircleMarker, Tooltip } from 'leaflet';
 import { AlertTriangle, Check, Eye, EyeOff, Loader2, Maximize2, MapPin, Pencil, RefreshCw } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
+import type { Side } from '@/lib/side';
 import type { MapClient } from '@/types';
 
 // The Client Tracker's "Map" tab: every active client's address as a pin with a
@@ -50,7 +51,9 @@ function popupEl(c: MapClient): HTMLElement {
 
 type Shapes = { circle: Circle; marker: CircleMarker };
 
-export default function ClientAreaMap() {
+// side: only that side's clients (AV or ALF — see lib/side.ts); omitted = everyone.
+export default function ClientAreaMap({ side }: { side?: Side } = {}) {
+  const sideQuery = side ? `?side=${side}` : '';
   const [clients, setClients] = useState<MapClient[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export default function ClientAreaMap() {
     try {
       // Bounded, so a server that keeps reporting work left can't spin this forever.
       for (let i = 0; i < 60 && !isCancelled(); i++) {
-        const res = await fetch('/api/admin/client-map', { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+        const res = await fetch(`/api/admin/client-map${sideQuery}`, { method: 'POST', headers: JSON_HEADERS, body: '{}' });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.clients) throw new Error(data?.error ?? `the server returned ${res.status}`);
         if (isCancelled()) return;
@@ -137,13 +140,13 @@ export default function ClientAreaMap() {
     } finally {
       if (!isCancelled()) setLocating(false);
     }
-  }, [merge]);
+  }, [merge, sideQuery]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/admin/client-map');
+        const res = await fetch(`/api/admin/client-map${sideQuery}`);
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.clients) throw new Error(data?.error ?? `the server returned ${res.status}`);
         if (cancelled) return;

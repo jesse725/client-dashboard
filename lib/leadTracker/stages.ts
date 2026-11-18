@@ -30,11 +30,37 @@ export const STAGE_LABELS: Record<StageKey, string> = {
 
 export const UNMAPPED_LABEL = 'Unmapped';
 
+// The ALF side of Client Success (assisted living / memory care) says "tour" where AV says
+// appointment: the same eleven stages, named for a facility's funnel. Display only — the stored
+// stage keys are the same on both sides.
+const ALF_LABEL_OVERRIDES: Partial<Record<StageKey, string>> = {
+  booked: 'Tour booked',
+  rescheduled: 'Tour rescheduled',
+  no_show: 'Tour no-show',
+  showed: 'Toured',
+  deposit_paid: 'Deposit',
+  won: 'Moved in',
+  didnt_close: "Toured, didn't move in",
+};
+export const ALF_STAGE_LABELS: Record<StageKey, string> = { ...STAGE_LABELS, ...ALF_LABEL_OVERRIDES };
+
 // Compact headers for the overview's per-stage count columns.
 export const STAGE_SHORT: Record<StageKey, string> = {
   new: 'New', attempting: 'Attempt', contacted: 'Cont.', booked: 'Booked', rescheduled: 'Resch.', no_show: 'No-show',
   showed: 'Showed', deposit_paid: 'Deposit', won: 'Won', didnt_close: 'No close', dead: 'Dead',
 };
+
+export const ALF_STAGE_SHORT: Record<StageKey, string> = {
+  ...STAGE_SHORT, booked: 'Tour', no_show: 'No-show', showed: 'Toured', deposit_paid: 'Deposit', won: 'Moved in', didnt_close: 'No move-in',
+};
+
+// The labels for a side of Client Success ('alf', or anything else for AV).
+export function stageLabelsFor(side?: string | null): Record<StageKey, string> {
+  return side === 'alf' ? ALF_STAGE_LABELS : STAGE_LABELS;
+}
+export function stageShortFor(side?: string | null): Record<StageKey, string> {
+  return side === 'alf' ? ALF_STAGE_SHORT : STAGE_SHORT;
+}
 
 // Same palette the rest of the dashboard already uses (see app/admin/tracker/page.tsx).
 export const STAGE_COLORS: Record<StageKey, string> = {

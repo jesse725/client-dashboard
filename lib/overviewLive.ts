@@ -207,6 +207,10 @@ function fingerprint(c: OverviewClient, agencyKey: string): string {
   return createHash('sha1').update(JSON.stringify([
     agencyKey, c.ghl_api_key, c.ghl_location_id, c.ghl_pipeline_id,
     c.stage_leads, c.stage_contacted, c.stage_unqualified, c.stage_phone, c.stage_inhome,
+    // Moving a client onto the ALF side changes how its appointments are counted. Left out for
+    // AV on purpose: adding an element for everyone would change every AV client's hash and
+    // throw away all their kept figures on the first load after this shipped.
+    ...(c.vertical === 'alf' ? ['alf'] : []),
     c.meta_access_token, c.meta_ad_account_id,
     c.ad_spend, c.daily_ad_spend, c.start_date, c.date_launched,
   ])).digest('hex');

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { ListChecks, RefreshCw, Settings } from 'lucide-react';
 import type { OverviewResponse, SyncResultDto } from '@/lib/leadTracker/types';
+import type { Side } from '@/lib/side';
 import BillingAlerts from './BillingAlerts';
 import ClientOverview from './ClientOverview';
 import LeadDrawer from './LeadDrawer';
@@ -19,14 +20,16 @@ import LeadPool, { PoolFilters } from './LeadPool';
 import SettingsPanel from './SettingsPanel';
 import SetupAllPanel from './SetupAllPanel';
 import StageMappingPanel from './StageMappingPanel';
-import { ErrorNote, Spinner, api, fmtAgo } from './ui';
+import { ErrorNote, SideContext, Spinner, api, fmtAgo } from './ui';
 
 const WINDOWS = [7, 30, 90] as const;
 // If nothing has synced for this long, the background timer probably isn't
 // running (or the server was asleep) — ask for a pass ourselves once.
 const STALE_CATCHUP_MINUTES = 15;
 
-export default function LeadTrackerSection() {
+// side: only that side's clients (AV or ALF — Client Success has one Lead Tracker per side); omitted = everyone,
+// which is what the team's own page shows.
+export default function LeadTrackerSection({ side }: { side?: Side } = {}) {
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role;
 
@@ -55,11 +58,11 @@ export default function LeadTrackerSection() {
   useEffect(() => {
     if (role === 'client') return;
     let cancelled = false;
-    api<OverviewResponse>(`/api/tracker/overview?window=${windowDays}`)
+    api<OverviewResponse>(`/api/tracker/overview?window=${windowDays}${side ? `&side=${side}` : ''}`)
       .then((o) => { if (!cancelled) { setOverview(o); setError(null); } })
       .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the Lead Tracker.'); });
     return () => { cancelled = true; };
-  }, [windowDays, role, reloadTick]);
+  }, [windowDays, role, reloadTick, side]);
 
   useEffect(() => { overviewRef.current = overview; }, [overview]);
 
@@ -134,6 +137,7 @@ export default function LeadTrackerSection() {
   const needsSetup = live.some((c) => !c.mappingComplete || c.totalStages === 0);
 
   return (
+    <SideContext.Provider value={side}>
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3 flex-wrap">
@@ -201,7 +205,7 @@ export default function LeadTrackerSection() {
         </p>
       )}
 
-      <BillingAlerts variant="panel" />
+      <BillingAlerts variant="panel" side={side} />
 
       {syncNote && (
         <p className="text-xs px-3 py-2 rounded-lg" style={{ background: 'var(--surface-2)', color: 'var(--text-muted)' }}>{syncNote}</p>
@@ -230,6 +234,7 @@ export default function LeadTrackerSection() {
           syncingId={syncingId}
           onSync={syncOne}
           onMap={(id) => setMapping({ id, name: overview.clients.find((c) => c.clientId === id)?.name ?? 'Client' })}
+          side={side}
         />
       )}
 
@@ -244,6 +249,7 @@ export default function LeadTrackerSection() {
       )}
       {isAdmin && showSetup && (
         <SetupAllPanel
+          side={side}
           onClose={() => setShowSetup(false)}
           onDone={() => { reload(); setRefreshKey((k) => k + 1); setSyncingAll(true); }}
         />
@@ -252,5 +258,6 @@ export default function LeadTrackerSection() {
         <SettingsPanel onClose={() => setShowSettings(false)} onSaved={() => { reload(); setRefreshKey((k) => k + 1); }} />
       )}
     </div>
+    </SideContext.Provider>
   );
 }

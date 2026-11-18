@@ -5,9 +5,9 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Loader2, RefreshCw, Settings2 } from 'lucide-react';
-import { STAGE_COLORS, STAGE_KEYS, STAGE_LABELS, STAGE_SHORT, StageKey } from '@/lib/leadTracker/stages';
+import { STAGE_COLORS, STAGE_KEYS, StageKey } from '@/lib/leadTracker/stages';
 import type { OverviewClient, OverviewResponse, RateDto } from '@/lib/leadTracker/types';
-import { FlagBadge, fmtAgo, fmtRate } from './ui';
+import { FlagBadge, fmtAgo, fmtRate, useStageLabels, useStageShort } from './ui';
 
 type SortKey = 'name' | 'leads' | 'flags' | 'contact' | 'booking' | 'show' | 'sync';
 
@@ -27,6 +27,8 @@ export default function ClientOverview({
   onSync: (clientId: number) => void;
   onMap: (clientId: number) => void;
 }) {
+  const STAGE_LABELS = useStageLabels();
+  const STAGE_SHORT = useStageShort();
   // Default: the clients with the most problems first.
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'flags', dir: 'desc' });
   const asOfMs = Date.parse(data.asOf);

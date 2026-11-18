@@ -6,6 +6,7 @@ import {
   cleanMetaToken, fetchMetaAdStats, normalizeAdAccountId,
   recentWindow, zonedStartOfDay,
 } from './meta';
+import { sideOf } from './side';
 import { Client } from '@/types';
 
 // "No Change / Monitoring" first — most client reviews land here, so it's
@@ -86,7 +87,7 @@ export async function captureClientSnapshot(client: Client, agencyGhlKey: string
       unqualified: client.stage_unqualified ?? undefined,
       phone: client.stage_phone ?? undefined,
       inhome: client.stage_inhome ?? undefined,
-    });
+    }, sideOf(client));
     const leads = breakdown.leads; // opportunities CREATED within this window
     const appointments = breakdown.phone; // of those, how many ever reached an appointment (cumulative — see lib/ghl.ts)
 

@@ -6,6 +6,7 @@ import { describeMissingGhlConfig, fetchGHLPipelineStats, resolveApiKey } from '
 import { metaErrorMessage } from '@/lib/meta';
 import { ageLabel } from '@/lib/metaCache';
 import { getMetaSpend } from '@/lib/clientStats';
+import { sideOf } from '@/lib/side';
 import { Client } from '@/types';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         unqualified: client.stage_unqualified ?? undefined,
         phone: client.stage_phone ?? undefined,
         inhome: client.stage_inhome ?? undefined,
-      }, { strict: true });
+      }, { strict: true, side: sideOf(client) });
       // Cache pipeline counts for tracker view — only after a REAL success. This
       // used to run on the lenient fetch, so any GHL failure (bad/blank key,
       // rate limit) returned zeros here and overwrote the good cached counts with

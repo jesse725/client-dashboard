@@ -7,15 +7,18 @@ import {
   CheckCircle, Clock, ExternalLink, FileText, RefreshCw,
   Calendar, BarChart2, Zap, Award, Target, Eye, MousePointerClick, Activity,
 } from 'lucide-react';
+import { WORDS } from '@/lib/side';
 
 interface ShareData {
   client: {
     id: number; name: string; logo_url: string | null; retainer_price: number;
+    // 'alf' = an assisted living / memory care facility, counted in tours instead of in-home estimates
+    vertical?: 'av' | 'alf';
     ad_spend: number; daily_ad_spend: number; start_date: string;
     contract_url: string | null; next_checkin: string | null;
     date_launched: string | null; date_billed: string | null; rebilling_date: string | null;
   };
-  pipeline: { leads: number; contacted: number; unqualified: number; phone: number; inhome: number };
+  pipeline: { leads: number; contacted: number; unqualified: number; phone: number; inhome: number; noShow?: number };
   metaStats: {
     spend: number; impressions: number; clicks: number;
     ctr: number; cpc: number; reach: number; frequency: number;
@@ -161,6 +164,9 @@ export default function ClientSharePage() {
   );
 
   const { client, pipeline, metaStats, quotes, metrics } = data;
+  // A facility sees tours where an AV client sees in-home estimates, and no quotes, jobs or ROI.
+  const alf = client.vertical === 'alf';
+  const words = WORDS[alf ? 'alf' : 'av'];
   const adSpend = metaStats?.spend ?? metrics.totalAdSpend;
   const totalCost = adSpend + metrics.totalRetainer;
   const roi = totalCost > 0 ? ((metrics.totalRevenue - totalCost) / totalCost) * 100 : 0;
@@ -274,26 +280,47 @@ export default function ClientSharePage() {
               pct={pipeline.leads > 0 ? (pipeline.contacted / pipeline.leads) * 100 : 0}
               color="#a78bfa" icon={<PhoneCall size={14} />}
               rate={pipeline.leads > 0 ? `${((pipeline.contacted / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
-            <FunnelStep label="Phone Booked" count={pipeline.phone}
-              pct={pipeline.leads > 0 ? (pipeline.phone / pipeline.leads) * 100 : 0}
-              color={C.yellow} icon={<PhoneCall size={14} />}
-              rate={pipeline.leads > 0 ? `${((pipeline.phone / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
-            <FunnelStep label="In-Home Booked" count={pipeline.inhome}
+            {!alf && (
+              <FunnelStep label="Phone Booked" count={pipeline.phone}
+                pct={pipeline.leads > 0 ? (pipeline.phone / pipeline.leads) * 100 : 0}
+                color={C.yellow} icon={<PhoneCall size={14} />}
+                rate={pipeline.leads > 0 ? `${((pipeline.phone / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} />
+            )}
+            <FunnelStep label={words.booked} count={pipeline.inhome}
               pct={pipeline.leads > 0 ? (pipeline.inhome / pipeline.leads) * 100 : 0}
               color={C.green} icon={<Home size={14} />}
-              rate={pipeline.phone > 0 ? `${((pipeline.inhome / pipeline.phone) * 100).toFixed(1)}% of booked` : undefined} />
+              rate={alf
+                ? (pipeline.leads > 0 ? `${((pipeline.inhome / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined)
+                : (pipeline.phone > 0 ? `${((pipeline.inhome / pipeline.phone) * 100).toFixed(1)}% of booked` : undefined)} />
             <FunnelStep label="Unqualified" count={pipeline.unqualified}
               pct={pipeline.leads > 0 ? (pipeline.unqualified / pipeline.leads) * 100 : 0}
               color={C.red} icon={<XCircle size={14} />} />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-            <RateTile label="Contact Rate" value={fmtPct(metrics.contactRate)} sub="contacted + phone + in-home / leads" color={rc(metrics.contactRate, 30, 60)} />
-            <RateTile label="Lead → Appointment" value={fmtPct(metrics.leadToApptRate)} sub={`${metrics.totalAppointments} appts (phone + in-home)`} color={rc(metrics.leadToApptRate, 15, 30)} />
-            <RateTile label="Appointment → Close" value={fmtPct(metrics.apptToCloseRate)} sub={`${metrics.closedDeals ?? 0} closed of ${metrics.totalAppointments} appts`} color={rc(metrics.apptToCloseRate, 30, 60)} />
+            <RateTile label="Contact Rate" value={fmtPct(metrics.contactRate)} sub={alf ? 'contacted + tours booked / leads' : 'contacted + phone + in-home / leads'} color={rc(metrics.contactRate, 30, 60)} />
+            <RateTile label={alf ? 'Lead → Tour' : 'Lead → Appointment'} value={fmtPct(metrics.leadToApptRate)} sub={alf ? `${metrics.totalAppointments} tours booked` : `${metrics.totalAppointments} appts (phone + in-home)`} color={rc(metrics.leadToApptRate, 15, 30)} />
+            {!alf && <RateTile label="Appointment → Close" value={fmtPct(metrics.apptToCloseRate)} sub={`${metrics.closedDeals ?? 0} closed of ${metrics.totalAppointments} appts`} color={rc(metrics.apptToCloseRate, 30, 60)} />}
           </div>
         </section>
 
+        {/* ── SECTION 3 (ALF): Tour Results ─────────────────────────────── */}
+        {alf && (
+          <section>
+            <SectionHead icon={<DollarSign size={14} />} label="Tour Results" />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+              <Tile label="Live Ad Spend" value={fmtUSD(adSpend)} sub={metaStats ? 'live from Meta' : 'estimated'} color={C.accent} />
+              <Tile label={words.appointments} value={String(pipeline.inhome)} sub={pipeline.leads > 0 ? `${((pipeline.inhome / pipeline.leads) * 100).toFixed(1)}% of leads` : undefined} color={C.yellow} />
+              <Tile label={words.shows} value={String(Math.max(0, pipeline.inhome - (pipeline.noShow ?? 0)))}
+                sub="completed unless marked No-Show or Rescheduled" color={C.green} />
+              <Tile label={words.costPer}
+                value={pipeline.inhome - (pipeline.noShow ?? 0) > 0 ? fmtUSD(adSpend / (pipeline.inhome - (pipeline.noShow ?? 0))) : '—'}
+                sub={words.costPerHint} />
+            </div>
+          </section>
+        )}
+
         {/* ── SECTION 3: Sales Results ──────────────────────────────────── */}
+        {!alf && (
         <section>
           <SectionHead icon={<DollarSign size={14} />} label="Sales Results" />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10, marginBottom: 12 }}>
@@ -346,8 +373,10 @@ export default function ClientSharePage() {
             </div>
           )}
         </section>
+        )}
 
         {/* ── SECTION 4: ROI / ROAS / CAC ──────────────────────────────── */}
+        {!alf && (
         <section>
           <SectionHead icon={<Zap size={14} />} label="Performance Summary" />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
@@ -375,6 +404,7 @@ export default function ClientSharePage() {
             <span>Total Invested <span style={{ color: C.text, fontWeight: 600 }}>${fmt(totalCost)}</span></span>
           </div>
         </section>
+        )}
 
         {/* ── SECTION 5: Call Notes ─────────────────────────────────────── */}
         <section style={{ paddingTop: 8 }}>

@@ -5,8 +5,8 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle, X } from 'lucide-react';
 import type { Standard, StandardUnit, TrackerSettings } from '@/lib/leadTracker/settings';
-import { STAGE_KEYS, STAGE_LABELS, StageKey } from '@/lib/leadTracker/stages';
-import { ErrorNote, Spinner, api } from './ui';
+import { STAGE_KEYS, StageKey } from '@/lib/leadTracker/stages';
+import { ErrorNote, Spinner, api, useStageLabels } from './ui';
 
 const UNIT_LABEL: Record<StandardUnit, string> = {
   minutes: 'minutes',
@@ -27,6 +27,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 export default function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const STAGE_LABELS = useStageLabels();
   const [s, setS] = useState<TrackerSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

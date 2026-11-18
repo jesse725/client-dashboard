@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db';
 import { fetchGHLPipelineStats, resolveApiKey } from '@/lib/ghl';
 import { metaErrorMessage } from '@/lib/meta';
 import { getMetaSpend } from '@/lib/clientStats';
+import { sideOf } from '@/lib/side';
 import { calcMetrics } from '@/lib/metrics';
 import { Client, Quote } from '@/types';
 
@@ -29,7 +30,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
         unqualified: client.stage_unqualified ?? undefined,
         phone: client.stage_phone ?? undefined,
         inhome: client.stage_inhome ?? undefined,
-      }, { strict: true });
+      }, { strict: true, side: sideOf(client) });
     } catch (e: any) {
       // Public page, so no error detail for the visitor — but show the last
       // saved counts rather than zeros (a failed pull isn't "no leads"), and
@@ -59,6 +60,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
       id: client.id,
       name: client.name,
       logo_url: client.logo_url,
+      vertical: sideOf(client),
       retainer_price: client.retainer_price,
       ad_spend: client.ad_spend,
       daily_ad_spend: client.daily_ad_spend,

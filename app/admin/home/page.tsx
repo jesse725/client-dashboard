@@ -3,7 +3,8 @@ import { useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { BarChart2, TrendingUp, Plus, Settings2, DollarSign, Users, Wallet, ClipboardList } from 'lucide-react';
+import { BarChart2, TrendingUp, Plus, Settings2, DollarSign, Users, Wallet, ClipboardList, Building2 } from 'lucide-react';
+import { SIDE_LABEL, SIDE_PATH } from '@/lib/side';
 
 export default function AdminHomePage() {
   const { data: session, status } = useSession();
@@ -25,11 +26,18 @@ export default function AdminHomePage() {
 
   const cards = [
     {
-      href: '/admin/tracker',
-      title: 'Client Success',
-      desc: 'MRR, LTV, churn, testimonials & client health across all accounts',
+      href: SIDE_PATH.av,
+      title: `Client Success · ${SIDE_LABEL.av}`,
+      desc: 'MRR, LTV, churn, testimonials & client health across the AV accounts',
       icon: <BarChart2 size={22} />,
       color: 'var(--accent)',
+    },
+    {
+      href: SIDE_PATH.alf,
+      title: `Client Success · ${SIDE_LABEL.alf}`,
+      desc: 'The same view for the assisted living & memory care facilities — tours instead of in-home estimates',
+      icon: <Building2 size={22} />,
+      color: '#14b8a6',
     },
     {
       href: '/admin/onboard',

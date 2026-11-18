@@ -5,9 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle, GitCompare, Loader2, RefreshCw, X } from 'lucide-react';
-import { STAGE_KEYS, STAGE_LABELS, StageKey, isStageKey } from '@/lib/leadTracker/stages';
+import { STAGE_KEYS, StageKey, isStageKey } from '@/lib/leadTracker/stages';
 import type { MappingResponse, ReconcileResponse } from '@/lib/leadTracker/types';
-import { ErrorNote, Spinner, api, fmtDateTime } from './ui';
+import { ErrorNote, Spinner, api, fmtDateTime, useStageLabels } from './ui';
 
 export default function StageMappingPanel({
   clientId, clientName, onClose, onChanged,
@@ -17,6 +17,7 @@ export default function StageMappingPanel({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const STAGE_LABELS = useStageLabels();
   const [data, setData] = useState<MappingResponse | null>(null);
   // What the dropdowns currently show: confirmed value, else the suggestion, else blank.
   const [draft, setDraft] = useState<Record<string, StageKey | ''>>({});

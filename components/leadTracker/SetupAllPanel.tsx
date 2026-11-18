@@ -7,25 +7,27 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle, Loader2, X } from 'lucide-react';
 import type { SetupPreview, SetupResult } from '@/lib/leadTracker/types';
+import type { Side } from '@/lib/side';
 import { ErrorNote, Spinner, api } from './ui';
 
-export default function SetupAllPanel({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+// side: only that side's clients (AV or ALF); omitted = everyone.
+export default function SetupAllPanel({ onClose, onDone, side }: { onClose: () => void; onDone: () => void; side?: Side }) {
   const [preview, setPreview] = useState<SetupPreview | null>(null);
   const [result, setResult] = useState<SetupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<SetupPreview>('/api/tracker/setup')
+    api<SetupPreview>(`/api/tracker/setup${side ? `?side=${side}` : ''}`)
       .then(setPreview)
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the plan.'));
-  }, []);
+  }, [side]);
 
   async function apply() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api<SetupResult>('/api/tracker/setup', { method: 'POST', body: JSON.stringify({ confirm: true }) }));
+      setResult(await api<SetupResult>('/api/tracker/setup', { method: 'POST', body: JSON.stringify({ confirm: true, side }) }));
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');

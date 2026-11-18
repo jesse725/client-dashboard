@@ -209,6 +209,12 @@ function initSchema(db: Database.Database) {
   if (!colNames.includes('checkin_count')) {
     db.exec('ALTER TABLE clients ADD COLUMN checkin_count INTEGER DEFAULT 0');
   }
+  // Which side of Client Success a client is on: 'av' (audio/video integrators — in-home
+  // estimates) or 'alf' (assisted living / memory care — tours). See lib/side.ts. Every
+  // client that exists today is AV, which is what the default gives them.
+  if (!colNames.includes('vertical')) {
+    db.exec("ALTER TABLE clients ADD COLUMN vertical TEXT NOT NULL DEFAULT 'av'");
+  }
   if (!colNames.includes('testimonial_collected')) {
     db.exec('ALTER TABLE clients ADD COLUMN testimonial_collected INTEGER DEFAULT 0');
   }

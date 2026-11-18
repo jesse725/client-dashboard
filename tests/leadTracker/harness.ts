@@ -33,14 +33,16 @@ export function addClient(over: {
   clientStatus?: string;
   onboardStatus?: string;
   dateLaunched?: string | null;
+  // Which side of Client Success: 'av' (the default) or 'alf'
+  vertical?: 'av' | 'alf';
   stages?: { leads?: string; contacted?: string; unqualified?: string; phone?: string; inhome?: string };
 } = {}): number {
   const db = getDb();
   slugCounter++;
   const r = db.prepare(
     `INSERT INTO clients (name, slug, ghl_api_key, ghl_location_id, ghl_pipeline_id, client_status, onboard_status,
-       date_launched, stage_leads, stage_contacted, stage_unqualified, stage_phone, stage_inhome)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       date_launched, stage_leads, stage_contacted, stage_unqualified, stage_phone, stage_inhome, vertical)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     over.name ?? `Test Client ${slugCounter}`,
     `test-client-${slugCounter}-${Math.random().toString(36).slice(2, 7)}`,
@@ -55,6 +57,7 @@ export function addClient(over: {
     over.stages?.unqualified ?? null,
     over.stages?.phone ?? null,
     over.stages?.inhome ?? null,
+    over.vertical ?? 'av',
   );
   return Number(r.lastInsertRowid);
 }

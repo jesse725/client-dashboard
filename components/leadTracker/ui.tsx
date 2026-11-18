@@ -2,12 +2,20 @@
 // Small shared pieces for the Lead Tracker screens. Markup and tokens are the
 // ones the rest of the dashboard already uses (see app/admin/tracker/page.tsx).
 
+import { createContext, useContext } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import type { Flag, FlagKey } from '@/lib/leadTracker/flags';
 import {
-  STAGE_COLORS, STAGE_KEYS, STAGE_LABELS, StageKey, UNMAPPED_COLOR, UNMAPPED_LABEL,
+  STAGE_COLORS, STAGE_KEYS, StageKey, UNMAPPED_COLOR, UNMAPPED_LABEL, stageLabelsFor, stageShortFor,
 } from '@/lib/leadTracker/stages';
 import type { RateDto, StageCounts } from '@/lib/leadTracker/types';
+import type { Side } from '@/lib/side';
+
+// Which side of Client Success the Lead Tracker is showing, so a facility's stages read "Tour booked" /
+// "Toured" / "Moved in" where AV's read "Booked" / "Showed" / "Won". Provided by LeadTrackerSection.
+export const SideContext = createContext<Side | undefined>(undefined);
+export const useStageLabels = () => stageLabelsFor(useContext(SideContext));
+export const useStageShort = () => stageShortFor(useContext(SideContext));
 
 // ── Fetch helper ─────────────────────────────────────────────────────────────
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -61,6 +69,7 @@ export function fmtRate(r: RateDto): string {
 
 // ── Stage + flag pills ───────────────────────────────────────────────────────
 export function StageBadge({ stage, raw }: { stage: StageKey | null; raw?: string | null }) {
+  const labels = useStageLabels();
   const color = stage ? STAGE_COLORS[stage] : UNMAPPED_COLOR;
   return (
     <span
@@ -68,7 +77,7 @@ export function StageBadge({ stage, raw }: { stage: StageKey | null; raw?: strin
       style={{ background: `${color}22`, color }}
       title={raw ? `GoHighLevel stage: ${raw}` : undefined}
     >
-      {stage ? STAGE_LABELS[stage] : UNMAPPED_LABEL}
+      {stage ? labels[stage] : UNMAPPED_LABEL}
     </span>
   );
 }
@@ -77,9 +86,10 @@ export function StageBadge({ stage, raw }: { stage: StageKey | null; raw?: strin
 // stage when it says something the tracker stage doesn't — several GHL stages
 // can share one tracker stage, and this is how Attempt 1 / 2 / 3 stay apart.
 export function RawStageHint({ stage, raw }: { stage: StageKey | null; raw: string | null | undefined }) {
+  const labels = useStageLabels();
   const name = raw?.trim();
   if (!name) return null;
-  if (stage && name.toLowerCase() === STAGE_LABELS[stage].toLowerCase()) return null;
+  if (stage && name.toLowerCase() === labels[stage].toLowerCase()) return null;
   return (
     <span className="text-xs truncate" style={{ color: 'var(--text-muted)', maxWidth: 170 }} title={`GoHighLevel stage: ${name}`}>
       {name}
@@ -122,10 +132,11 @@ export function StageSummaryBar({
   active: StageKey | 'unmapped' | undefined;
   onPick: (stage: StageKey | 'unmapped' | undefined) => void;
 }) {
+  const labels = useStageLabels();
   const keys: (StageKey | 'unmapped')[] = [...STAGE_KEYS, 'unmapped'];
   const total = keys.reduce((n, k) => n + counts[k], 0);
   const color = (k: StageKey | 'unmapped') => (k === 'unmapped' ? UNMAPPED_COLOR : STAGE_COLORS[k]);
-  const label = (k: StageKey | 'unmapped') => (k === 'unmapped' ? UNMAPPED_LABEL : STAGE_LABELS[k]);
+  const label = (k: StageKey | 'unmapped') => (k === 'unmapped' ? UNMAPPED_LABEL : labels[k]);
 
   return (
     <div className="card p-4">
