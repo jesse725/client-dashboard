@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, canViewFinancials } from '@/lib/auth';
+import { authOptions, canManageBilling, clientRowForViewer } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { cleanMetaToken, normalizeAdAccountId } from '@/lib/meta';
 import { isSide } from '@/lib/side';
@@ -19,12 +19,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  // Clients see their own retainer as normal — only non-Jesse admins get it masked
-  if (user.role === 'admin' && !canViewFinancials(user.email)) {
-    client.retainer_price = null;
-  }
-
-  return NextResponse.json(client);
+  // Clients see their own retainer as normal — an admin gets it only with billing access
+  // (the owner, or an admin the owner switched it on for); everyone else gets it blanked.
+  return NextResponse.json(clientRowForViewer(client, user));
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -60,9 +57,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: 'vertical must be "av" or "alf".' }, { status: 400 });
   }
 
-  // Non-Jesse admins can't see the retainer, so they shouldn't be able to
-  // blind-edit it either
-  const editableFields = canViewFinancials(user.email) ? fields : fields.filter(f => f !== 'retainer_price');
+  // An admin who can't see the retainer shouldn't be able to blind-edit it either. Everything else
+  // here — the billing dates and the ad spend included — is open to every admin.
+  const editableFields = canManageBilling(user.email) ? fields : fields.filter(f => f !== 'retainer_price');
   const updates = editableFields.filter((f) => f in body);
   if (updates.length === 0) return NextResponse.json({ error: 'Nothing to update' }, { status: 400 });
 
@@ -75,8 +72,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   );
 
   db.prepare(`UPDATE clients SET ${set} WHERE id = ?`).run(...values, id);
-  const updated = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
-  return NextResponse.json(updated);
+  const updated = db.prepare('SELECT * FROM clients WHERE id = ?').get(id) as Record<string, unknown>;
+  // The saved row comes back to the person who saved it — with the retainer blanked for an admin
+  // who isn't allowed to see it (this used to echo it to anyone who could edit the client).
+  return NextResponse.json(clientRowForViewer(updated as { retainer_price?: number | null }, user));
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

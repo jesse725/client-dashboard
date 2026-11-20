@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, canViewFinancials } from '@/lib/auth';
+import { authOptions, canManageBilling } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { liveForClients, type OverviewClient } from '@/lib/overviewLive';
 import { parseSide } from '@/lib/side';
@@ -12,7 +12,8 @@ export async function GET(req: Request) {
   if (!session || user?.role !== 'admin') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const showFinancials = canViewFinancials(user.email);
+  // Retainer, MRR and lifetime value go to the owner and to admins the owner gave billing access
+  const showFinancials = canManageBilling(user.email);
 
   const db = getDb();
   // ?side=av|alf: only that side's clients. The two sides of Client Success are separate views

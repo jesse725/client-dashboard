@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import StageMappingModal from '@/components/StageMappingModal';
 
-interface UserRow { id: number; email: string; name: string; role: string; client_id: number | null }
+interface UserRow {
+  id: number; email: string; name: string; role: string; client_id: number | null;
+  // 1 = may see and edit retainers (the owner switches it on); is_owner = the owner, who always can
+  billing_access?: number; is_owner?: boolean;
+}
 interface ClientOption { id: number; name: string; ghl_location_id: string | null }
 interface PendingClient {
   id: number; name: string; contact_name: string | null; contact_email: string | null;
@@ -165,6 +169,25 @@ export default function AdminPage() {
   }
 
   const setUF = (k: string, v: string) => setUserForm((f) => ({ ...f, [k]: v }));
+
+  // Only the owner can change this (the server refuses anyone else). The switch moves at once and
+  // snaps back if the save didn't go through.
+  const isOwner = !!user?.canViewFinancials;
+  const [billingBusy, setBillingBusy] = useState<number | null>(null);
+  async function setBillingAccess(u: UserRow, next: boolean) {
+    setBillingBusy(u.id);
+    setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, billing_access: next ? 1 : 0 } : x)));
+    try {
+      const res = await fetch(`/api/users/${u.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ billing_access: next }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `The server returned ${res.status}.`);
+    } catch (e: any) {
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, billing_access: next ? 0 : 1 } : x)));
+      alert(`Couldn't change billing access for ${u.name}: ${e?.message ?? e}`);
+    }
+    setBillingBusy(null);
+  }
 
   return (
     <div className="min-h-screen" style={{ background: 'var(--background)' }}>
@@ -657,7 +680,7 @@ function onFormSubmit(e) {
               <table className="w-full text-sm">
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)', background: 'var(--surface-2)' }}>
-                    {['Name', 'Email', 'Role', 'Client'].map((h) => (
+                    {['Name', 'Email', 'Role', 'Client', 'Billing access'].map((h) => (
                       <th key={h} className="text-left px-4 py-3 font-medium text-xs" style={{ color: 'var(--text-muted)' }}>{h}</th>
                     ))}
                   </tr>
@@ -676,11 +699,34 @@ function onFormSubmit(e) {
                       <td className="px-4 py-3" style={{ color: 'var(--text-muted)' }}>
                         {u.client_id ? clients.find(c => c.id === u.client_id)?.name ?? `ID ${u.client_id}` : '—'}
                       </td>
+                      <td className="px-4 py-3">
+                        {u.role !== 'admin' ? (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        ) : u.is_owner ? (
+                          <span className="text-xs font-medium" style={{ color: 'var(--green)' }}>Owner</span>
+                        ) : isOwner ? (
+                          <label className="inline-flex items-center gap-2 cursor-pointer text-xs" style={{ color: u.billing_access ? 'var(--green)' : 'var(--text-muted)' }}>
+                            <input type="checkbox" checked={!!u.billing_access} disabled={billingBusy === u.id}
+                              onChange={(e) => setBillingAccess(u, e.target.checked)}
+                              aria-label={`Billing access for ${u.name}`} />
+                            {u.billing_access ? 'Can see & edit retainers' : 'Off'}
+                          </label>
+                        ) : (
+                          <span className="text-xs" style={{ color: u.billing_access ? 'var(--green)' : 'var(--text-muted)' }}>
+                            {u.billing_access ? 'Can see & edit retainers' : 'Off'}
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              <strong style={{ color: 'var(--text)' }}>Billing access</strong> lets an admin see and edit each client's retainer (and the MRR and lifetime value worked out from it).
+              Billing dates and ad spend are open to every admin already. The Income Statement, Sales Tracker and Payroll stay with the owner.
+              {!isOwner && ' Only the owner can change this.'}
+            </p>
           </div>
         )}
       </div>

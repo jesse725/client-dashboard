@@ -4,10 +4,39 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { getDb } from './db';
 
-// Only Jesse can see retainer/MRR figures — every other admin (team members
-// managing GHL sync, onboarding, etc.) gets those numbers stripped server-side.
+// The owner's financial access: the Income Statement, Sales Tracker and Payroll, and every
+// retainer/MRR figure. Only Jesse has it — every other admin (team members managing GHL sync,
+// onboarding, etc.) gets the retainer/MRR numbers stripped server-side, unless the owner has
+// switched on their billing access (canManageBilling, below).
 export function canViewFinancials(email: string | null | undefined): boolean {
   return (email ?? '').trim().toLowerCase() === 'jesse@merovamedia.com';
+}
+
+// Who may see and edit what clients pay: the retainer, and the MRR / lifetime value worked out from it.
+// The owner, and any ADMIN the owner has switched "billing access" on for (Admin Settings > Users).
+// Deliberately narrower than canViewFinancials — it opens nothing but those client figures (never
+// the Income Statement, Sales Tracker or Payroll). The billing dates and ad spend were never
+// restricted, so every admin can edit those, as before.
+//
+// Read from the database on every call: the session is a JWT that is never re-validated, so a
+// grant has to be switched off at once, not whenever the person next signs in.
+export function canManageBilling(email: string | null | undefined): boolean {
+  if (canViewFinancials(email)) return true;
+  const e = (email ?? '').trim().toLowerCase();
+  if (!e) return false;
+  return !!getDb().prepare("SELECT 1 AS ok FROM users WHERE LOWER(email) = ? AND role = 'admin' AND billing_access = 1").get(e);
+}
+
+// A client row as the signed-in person may see it. An admin without billing access gets the retainer
+// blanked (null — the pages show "🔒 Hidden"); an admin is also told whether they may edit it
+// (`can_edit_retainer`). A client's own session sees its own retainer, as always. Never changes `row`.
+export function clientRowForViewer<T extends { retainer_price?: number | null }>(
+  row: T,
+  user: { role?: string | null; email?: string | null } | null | undefined,
+): T & { can_edit_retainer?: boolean } {
+  if (user?.role !== 'admin') return row;
+  const allowed = canManageBilling(user.email);
+  return { ...row, ...(allowed ? {} : { retainer_price: null }), can_edit_retainer: allowed };
 }
 
 export const authOptions: NextAuthOptions = {

@@ -14,7 +14,9 @@ export interface Client {
   stage_unqualified: string | null;
   stage_phone: string | null;
   stage_inhome: string | null;
-  retainer_price: number | null; // null when masked from a non-Jesse admin
+  retainer_price: number | null; // null when masked from an admin without billing access (lib/auth.ts, canManageBilling)
+  // Sent to admins only: may THIS admin see and edit the retainer (the owner, or an admin the owner gave billing access)
+  can_edit_retainer?: boolean;
   ad_spend: number;
   contract_url: string | null;
   ad_account_url: string | null;

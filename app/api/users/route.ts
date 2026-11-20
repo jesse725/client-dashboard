@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { authOptions, canViewFinancials } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 
@@ -12,9 +12,11 @@ export async function GET() {
   }
 
   const db = getDb();
-  const users = db
-    .prepare('SELECT id, email, name, role, client_id, created_at FROM users ORDER BY name')
-    .all();
+  const users = (db
+    .prepare('SELECT id, email, name, role, client_id, billing_access, created_at FROM users ORDER BY name')
+    .all() as { email: string }[])
+    // is_owner: the owner always has billing access (and everything else), so the page shows no switch for them
+    .map((u) => ({ ...u, is_owner: canViewFinancials(u.email) }));
   return NextResponse.json(users);
 }
 

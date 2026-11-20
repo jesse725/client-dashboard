@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
-import { authOptions, canViewFinancials } from '@/lib/auth';
+import { authOptions, canManageBilling, clientRowForViewer } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { cleanMetaToken, normalizeAdAccountId } from '@/lib/meta';
 import { fetchLocationPipelines } from '@/lib/ghl';
@@ -17,7 +17,8 @@ export async function GET() {
 
   if (user.role === 'admin') {
     const clients = db.prepare('SELECT * FROM clients ORDER BY name').all() as any[];
-    const visible = canViewFinancials(user.email)
+    // The retainer goes only to an admin with billing access (the owner, or one the owner switched it on for)
+    const visible = canManageBilling(user.email)
       ? clients
       : clients.map(c => ({ ...c, retainer_price: null }));
     return NextResponse.json(visible);
@@ -130,6 +131,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  return NextResponse.json(client, { status: 201 });
+  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId) as { retainer_price?: number | null };
+  return NextResponse.json(clientRowForViewer(client, user), { status: 201 });
 }

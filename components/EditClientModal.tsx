@@ -1,6 +1,5 @@
 'use client';
 import { useState } from 'react';
-import { useSession } from 'next-auth/react';
 import { Client } from '@/types';
 import { X, Link2, Copy, Check, Trash2, Search, Loader2, CheckCircle } from 'lucide-react';
 import MetaConnectionTest from './MetaConnectionTest';
@@ -24,8 +23,10 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 }
 
 export default function EditClientModal({ client, onClose, onSaved }: Props) {
-  const { data: session } = useSession();
-  const canViewFinancials = !!(session?.user as any)?.canViewFinancials;
+  // The server says whether this admin may see and edit the retainer — the owner, or an admin the owner
+  // gave billing access (Admin Settings > Users). Asked of the server rather than guessed from the
+  // session, so switching access on or off applies at once, without signing in again.
+  const canEditRetainer = !!client.can_edit_retainer;
 
   const [form, setForm] = useState({
     // Which side of Client Success the client is on (AV or ALF)
@@ -138,7 +139,7 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
         ...form,
         // Server also enforces this, but don't even send a value for a field
         // that was hidden from this admin
-        retainer_price: canViewFinancials ? (Number(form.retainer_price) || 0) : undefined,
+        retainer_price: canEditRetainer ? (Number(form.retainer_price) || 0) : undefined,
         ad_spend: Number(form.ad_spend) || 0,
         daily_ad_spend: Number(form.daily_ad_spend) || 0,
         next_checkin: form.next_checkin || null,
@@ -237,10 +238,10 @@ export default function EditClientModal({ client, onClose, onSaved }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>Retainer ($/mo)</Label>
-              {canViewFinancials ? (
+              {canEditRetainer ? (
                 <input className="input" type="number" min="0" value={form.retainer_price} onChange={(e) => set('retainer_price', e.target.value)} />
               ) : (
-                <div className="input flex items-center" style={{ color: 'var(--text-muted)' }}>🔒 Only Jesse can view/edit this</div>
+                <div className="input flex items-center" style={{ color: 'var(--text-muted)' }}>🔒 Needs billing access — ask Jesse</div>
               )}
             </div>
             <div>

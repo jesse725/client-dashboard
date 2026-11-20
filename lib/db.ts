@@ -123,6 +123,13 @@ function initSchema(db: Database.Database) {
     );
   `);
 
+  // "Billing access": an admin the owner has switched this on for may see and edit what clients pay
+  // (the retainer) — which every other admin has stripped (lib/auth.ts, canManageBilling). Narrower on
+  // purpose than the owner's own access, which also opens the Income Statement, Sales Tracker and Payroll.
+  // Only the owner can change it (Admin Settings > Users); nobody has it until it is switched on.
+  const userCols = (db.prepare("PRAGMA table_info(users)").all() as any[]).map((c: any) => c.name);
+  if (!userCols.includes('billing_access')) db.exec('ALTER TABLE users ADD COLUMN billing_access INTEGER NOT NULL DEFAULT 0');
+
   // Migrations for quotes table
   const quoteCols = (db.prepare("PRAGMA table_info(quotes)").all() as any[]).map((c: any) => c.name);
   if (!quoteCols.includes('profit_margin')) db.exec('ALTER TABLE quotes ADD COLUMN profit_margin REAL');
