@@ -104,6 +104,13 @@ export function actorFromSession(session: SessionLike | null | undefined, lookup
   return null;
 }
 
+// The one other way to get an actor. The agent API (app/api/agent) authenticates with a key the owner
+// made (lib/agent/keys.ts) that edits client data the way an admin does — this is how its routes reach
+// the stage mapping. Its changes are recorded as "agent:<key name>". Call it only behind agentRoute.
+export function actorForAgent(keyName: string): TrackerActor {
+  return make('admin', `agent:${keyName}`, keyName);
+}
+
 // Store-level assertions: the second line of defence behind the route wrapper.
 export function assertView(actor: TrackerActor | null | undefined): asserts actor is TrackerActor {
   if (!actor || (actor.level !== 'admin' && actor.level !== 'team')) throw new TrackerAccessError();

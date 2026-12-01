@@ -463,6 +463,35 @@ function initSchema(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_tracker_runs_client ON tracker_sync_runs(client_id, started_at);
   `);
 
+  // Access for AI agents (e.g. Viktor) through /api/agent — see lib/agent. A key is created by the
+  // owner, kept only as a SHA-256 hash, can be revoked at once, and every change made with it is
+  // recorded in agent_audit. Keys are revoked, never deleted, so the history keeps its names.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      key_prefix TEXT NOT NULL,
+      billing_access INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT,
+      revoked_by TEXT
+    );
+    CREATE TABLE IF NOT EXISTS agent_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      key_id INTEGER NOT NULL REFERENCES agent_keys(id),
+      key_name TEXT NOT NULL,
+      client_id INTEGER,
+      client_name TEXT,
+      resource TEXT NOT NULL,
+      changes TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_audit_at ON agent_audit(at);
+  `);
+
   // Issues & Solutions table
   db.exec(`
     CREATE TABLE IF NOT EXISTS issues_solutions (

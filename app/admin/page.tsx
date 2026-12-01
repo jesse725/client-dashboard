@@ -6,9 +6,10 @@ import Link from 'next/link';
 import {
   ArrowLeft, Plus, X, RefreshCw, CheckCircle, AlertCircle,
   Clock, Settings2, Key, Users, ChevronDown, FileInput, Copy, ExternalLink, BarChart2, TrendingUp,
-  CreditCard, DollarSign,
+  CreditCard, DollarSign, Bot,
 } from 'lucide-react';
 import StageMappingModal from '@/components/StageMappingModal';
+import AgentAccessPanel from '@/components/AgentAccessPanel';
 
 interface UserRow {
   id: number; email: string; name: string; role: string; client_id: number | null;
@@ -48,7 +49,7 @@ export default function AdminPage() {
   const [savingUser, setSavingUser] = useState(false);
   const [mappingClient, setMappingClient] = useState<ClientOption | null>(null);
   const [pendingClients, setPendingClients] = useState<PendingClient[]>([]);
-  const [activeTab, setActiveTab] = useState<'sync' | 'users' | 'forms'>('sync');
+  const [activeTab, setActiveTab] = useState<'sync' | 'users' | 'forms' | 'agent'>('sync');
   const [copied, setCopied] = useState(false);
   const [whopApiKey, setWhopApiKey] = useState('');
   const [whopApiKeyInput, setWhopApiKeyInput] = useState('');
@@ -224,7 +225,8 @@ export default function AdminPage() {
       <div className="max-w-5xl mx-auto px-6 py-8">
         {/* Tabs */}
         <div className="flex gap-1 mb-8 p-1 rounded-xl w-fit" style={{ background: 'var(--surface)' }}>
-          {(['sync', 'forms', 'users'] as const).map((tab) => (
+          {/* Agent access (keys for AI agents) is the owner's alone */}
+          {(user?.canViewFinancials ? (['sync', 'forms', 'users', 'agent'] as const) : (['sync', 'forms', 'users'] as const)).map((tab) => (
             <button key={tab} onClick={() => setActiveTab(tab)}
               className="px-4 py-2 rounded-lg text-sm font-medium transition-colors relative"
               style={{
@@ -244,9 +246,12 @@ export default function AdminPage() {
                 </span>
               )}
               {tab === 'users' && <span className="flex items-center gap-1.5"><Users size={13} /> Users</span>}
+              {tab === 'agent' && <span className="flex items-center gap-1.5"><Bot size={13} /> Agent access</span>}
             </button>
           ))}
         </div>
+
+        {activeTab === 'agent' && user?.canViewFinancials && <AgentAccessPanel />}
 
         {/* ── GHL SYNC TAB ────────────────────────────────────────────── */}
         {activeTab === 'sync' && (
